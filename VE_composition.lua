@@ -113,6 +113,18 @@ function M.plan(notes,edits,time,tail,keyswitch)
   end
   return plan
 end
+function M.curveValue(points,u)
+  local position=clamp(u,0,1)*4
+  local i=math.min(3,math.floor(position))
+  return math.floor(points[i+1]+(position-i)*(points[i+2]-points[i+1])+.5)
+end
+function M.controller(n,f,cc,curve,u)
+  if curve then return M.curveValue(curve,u) end
+  if not f then return end
+  if n.selected_cc==cc and f.render_selected_cc then return f.render_selected_cc end
+  if cc==1 then return f.render_cc1 end
+  if cc==11 then return f.render_cc11 end
+end
 function M.expression(p,emit)
   local n,edit=p.n,p.edit
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
@@ -134,9 +146,14 @@ function M.expression(p,emit)
     local function send(key,v)
       if v and last[key]~=v then emit(p.s+elapsed,key,v); last[key]=v end
     end
-    if f then
-      send(1,f.render_cc1); send(11,f.render_cc11)
-      if n.selected_cc and n.selected_cc>0 then send(n.selected_cc,f.render_selected_cc) end
+    for _,cc in ipairs({1,11,7}) do
+      local curve=edit.curves and edit.curves[cc]
+      local value=M.controller(n,f,cc,curve,elapsed/dst)
+      if k==0 and value==nil and p.restore then value=p.restore[cc] end
+      send(cc,value)
+    end
+    if f and n.selected_cc and n.selected_cc>0 and n.selected_cc~=1 and n.selected_cc~=7 and n.selected_cc~=11 then
+      send(n.selected_cc,f.render_selected_cc)
     end
     local pitch=f and f.centered_cents
     if p.bendMode=='Raw' then
