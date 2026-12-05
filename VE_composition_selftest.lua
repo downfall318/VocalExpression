@@ -63,9 +63,10 @@ local function test()
   local function click(x,y)
     G.mouse_x,G.mouse_y,G.mouse_cap=x,y,1; queue(); G.mouse_cap=0; queue()
   end
-  click(40,406)
-  click(40,450)
-  assert(#calls.MIDI_InsertNote==2 and calls.MIDI_InsertNote[1][7]==61 and #calls.MIDI_InsertCC>10)
+  click(500,117) -- second note in the piano roll
+  click(52,374) -- output pitch, choose one semitone up
+  click(530,450)
+  assert(#calls.MIDI_InsertNote==2 and calls.MIDI_InsertNote[1][7]==60 and calls.MIDI_InsertNote[2][7]==65 and #calls.MIDI_InsertCC>10)
   assert(calls.SetTrackSendInfo_Value and next(store))
 end
 local ok,err=xpcall(test,debug.traceback)
