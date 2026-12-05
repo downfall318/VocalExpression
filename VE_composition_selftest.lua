@@ -75,7 +75,12 @@ local function test()
   G.showmenu=function() return 1 end
   click(225,321) -- swell
   click(59,413) -- drag the first point near zero
-  assert(store[framePath..'|2/cc7']:match('^%d+,42,78,106,124$'))
+  local saved=M.decodeCurve(store[framePath..'|2/cc7'])
+  assert(#saved==5 and saved[2].y==42)
+  click(126,400) -- insert between the first two points
+  saved=M.decodeCurve(store[framePath..'|2/cc7'])
+  assert(#saved==6 and saved[2].x>0 and saved[2].x<2500)
+  assert(M.curveValue(M.decodeCurve('16,42,78,106,124'),.25)==42)
   local first=#calls.MIDI_InsertCC+1
   click(530,450)
   local values={}
@@ -87,6 +92,16 @@ local function test()
     end
   end
   assert(#values>20 and values[1]<20 and values[#values]>120)
+  click(480,282) -- global velocity response
+  click(335,365) -- add response point
+  local response=M.decodeCurve(store[framePath..'|response/velocity'])
+  assert(#response==3)
+  click(530,450)
+  local events=calls.MIDI_InsertNote
+  assert(events[#events-1][8]==M.response(response,notes[1].baseline_velocity,1))
+  assert(events[#events][8]==M.response(response,notes[2].baseline_velocity,1))
+  assert(events[#events][8]~=notes[2].baseline_velocity)
+  click(358,282)
   click(355,321) -- restore the recorded lane
   assert(store[framePath..'|2/cc7']=='')
 end

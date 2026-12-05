@@ -113,10 +113,50 @@ function M.plan(notes,edits,time,tail,keyswitch)
   end
   return plan
 end
+-- Integer horizontal positions give stable project-state round trips.
+function M.points(values)
+  local p={}
+  for i,v in ipairs(values) do p[i]={x=math.floor(10000*(i-1)/(#values-1)+.5),y=v} end
+  return p
+end
+function M.encodeCurve(points)
+  local fields={}
+  for i,p in ipairs(points or {}) do fields[i]=p.x..':'..p.y end
+  return table.concat(fields,',')
+end
+function M.decodeCurve(data)
+  if not data or data=='' then return end
+  local points={}
+  if not data:find(':',1,true) then
+    for token in (data..','):gmatch('(.-),') do
+      local v=tonumber(token)
+      if not v or v%1~=0 or v<0 or v>127 then return end
+      points[#points+1]=v
+    end
+    if #points==5 then return M.points(points) end
+    return
+  end
+  for token in (data..','):gmatch('(.-),') do
+    local x,y=token:match('^(%d+):(%d+)$')
+    x,y=tonumber(x),tonumber(y)
+    if not x or x>10000 or y>127 or (#points>0 and x<=points[#points].x) then return end
+    points[#points+1]={x=x,y=y}
+  end
+  if #points>=2 and points[1].x==0 and points[#points].x==10000 then return points end
+end
 function M.curveValue(points,u)
-  local position=clamp(u,0,1)*4
-  local i=math.min(3,math.floor(position))
-  return math.floor(points[i+1]+(position-i)*(points[i+2]-points[i+1])+.5)
+  local x=clamp(u,0,1)*10000
+  local a,b=1,#points
+  while b-a>1 do
+    local m=(a+b)//2
+    if points[m].x<=x then a=m else b=m end
+  end
+  local l,r=points[a],points[b]
+  return math.floor(l.y+(r.y-l.y)*(x-l.x)/(r.x-l.x)+.5)
+end
+function M.response(points,value,minimum)
+  if not value or not points then return value end
+  return math.max(minimum,M.curveValue(points,(value-minimum)/(127-minimum)))
 end
 function M.controller(n,f,cc,curve,u)
   if curve then return M.curveValue(curve,u) end
@@ -150,7 +190,7 @@ function M.expression(p,emit)
       local curve=edit.curves and edit.curves[cc]
       local value=M.controller(n,f,cc,curve,elapsed/dst)
       if k==0 and value==nil and p.restore then value=p.restore[cc] end
-      send(cc,value)
+      send(cc,M.response(p.responses and p.responses[cc],value,0))
     end
     if f and n.selected_cc and n.selected_cc>0 and n.selected_cc~=1 and n.selected_cc~=7 and n.selected_cc~=11 then
       send(n.selected_cc,f.render_selected_cc)
