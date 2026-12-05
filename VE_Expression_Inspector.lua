@@ -1,6 +1,6 @@
--- @description Vocal Expression: Expression inspector (v0.3)
--- @version 0.3
--- Stock REAPER gfx. Read-only; works with v0.1-v0.3 native reports.
+-- @description Vocal Expression: Expression inspector (v0.4)
+-- @version 0.4
+-- Stock REAPER gfx. Read-only; works with v0.1-v0.4 native reports.
 local R=reaper
 local function split(s)
   local a={}; for v in (s..','):gmatch('(.-),') do a[#a+1]=v end; return a
@@ -45,6 +45,7 @@ local buttons={}; local mouseprev=false; local drag=nil
 local function button(x,y,w,label,fn)
   rect(x,y,w,25,{.19,.24,.30}); text(x+8,y+4,label); buttons[#buttons+1]={x=x,y=y,w=w,h=25,fn=fn}
 end
+local acousticView=false
 local showraw=true; local autofit=false
 local function draw()
   local W,H=gfx.w,gfx.h; rect(0,0,W,H,{.075,.09,.115}); gfx.setfont(1,'Arial',14)
@@ -52,6 +53,9 @@ local function draw()
   buttons={}; button(10,8,70,'Open...',choose); button(86,8,52,'Fit',function() start=lo; span=hi-lo end); button(144,8,38,'+',function() zoom(.5,.5) end); button(188,8,38,'-',function() zoom(2,.5) end)
   button(232,8,104,showraw and 'Raw pitch: on' or 'Raw pitch: off',function() showraw=not showraw end)
   button(342,8,112,autofit and 'Pitch: local' or 'Pitch: global',function() autofit=not autofit end)
+  if F[1].low_power then
+    button(460,8,150,acousticView and 'Show expression' or 'Show acoustics',function() acousticView=not acousticView end)
+  else acousticView=false end
   text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect frame   Esc: close',colors.muted)
   local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
   for i,w in ipairs(weights) do local h=available*w; panels[i]={y=y,h=h-4}; y=y+h end
@@ -65,8 +69,29 @@ local function draw()
       else prevx,prevy=nil,nil end
     end
   end
-  for i,p in ipairs(panels) do rect(x0,p.y,x1-x0,p.h,{.115,.14,.175}); text(8,p.y+2,({'Peak env.','Pitch (MIDI)','Dynamics dB','Micro / trans.','CC preview','Confidence'})[i],colors.muted) end
+  for i,p in ipairs(panels) do rect(x0,p.y,x1-x0,p.h,{.115,.14,.175}); text(8,p.y+2,(acousticView and {'Flux','Centroid (Hz)','HNR (dB)','Band power','Events','Consonant'} or {'Peak env.','Pitch (MIDI)','Dynamics dB','Micro / trans.','CC preview','Confidence'})[i],colors.muted) end
   for j=0,8 do local t=start+span*j/8; local x=X(t); line(x,top,x,bottom,colors.grid); if j<8 then text(x+2,bottom+2,fmt(t,'%.2fs'),colors.muted) end end
+  if acousticView then
+    local peakFlux,peakBand=.001,.00001
+    for i=a,b do
+      peakFlux=math.max(peakFlux,F[i].spectral_flux or 0)
+      peakBand=math.max(peakBand,F[i].low_power,F[i].mid_power,F[i].high_power)
+    end
+    trace(panels[1],'spectral_flux',0,peakFlux,colors.white)
+    trace(panels[2],'centroid_hz',0,12000,colors.fast)
+    trace(panels[3],'hnr_db',-20,60,colors.raw)
+    for i,key in ipairs({'low_power','mid_power','high_power'}) do
+      trace(panels[4],key,0,peakBand,({colors.macro,colors.fast,colors.raw})[i])
+    end
+    for i=a,b do
+      local f=F[i]; local x=X(f.project_sec)
+      if x>=x0 and x<=x1 and (f.acoustic_onset==1 or f.acoustic_offset==1) then
+        local c=f.acoustic_offset==1 and colors.raw or f.rearticulation_event==1 and colors.micro or colors.fast
+        line(x,panels[5].y,x,panels[5].y+panels[5].h,c)
+      end
+    end
+    trace(panels[6],'consonant_score',0,1,colors.micro)
+  else
   local peakmax=.001; for i=a,b do peakmax=math.max(peakmax,F[i].peak or 0) end
   local p=panels[1]; local mid=p.y+p.h/2
   -- Peak envelope, not a sample waveform. Bars show measured peak, symmetric only for display.
@@ -81,12 +106,22 @@ local function draw()
   p=panels[4]; line(x0,Y(p,0,-18,18),x1,Y(p,0,-18,18),colors.grid); trace(p,'micro_db',-18,18,colors.micro); trace(p,'transient_db',-18,18,colors.raw); text(65,p.y+2,'+18',colors.muted); text(65,p.y+p.h-16,'-18',colors.muted)
   p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); if not F[a].render_cc1 and not F[a].render_cc11 then trace(p,'render_selected_cc',0,127,colors.white) end
   p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
+  end
   local f=F[selected or (gfx.mouse_x>=x0 and gfx.mouse_x<=x1 and nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) or a)]
   if f then local x=X(f.project_sec); if x>=x0 and x<=x1 then line(x,top,x,bottom,colors.white,.65) end
+    if acousticView then
+      text(10,H-59,'Flux '..fmt(f.spectral_flux,'%.4f')..'   Centroid '..fmt(f.centroid_hz,'%.0f Hz')..'   HNR '..fmt(f.hnr_db,'%.1f dB')..'   Consonant '..fmt(f.consonant_score))
+      text(10,H-40,'Bands: blue low / green mid / orange high     Events: green onset / orange offset / purple reattack',colors.muted)
+      local n=N[f.note_index]
+      if n then text(10,H-20,'Legato '..fmt(n.legato_score)..'   Staccato '..fmt(n.staccato_score)..'   Marcato '..fmt(n.marcato_score)..'   Slide '..fmt(n.portamento_score)..'   Reattack '..fmt(n.rearticulation_score)) end
+    else
     text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
     text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d'),colors.text)
   end
+  end
+  if not acousticView then
   local n=f and f.note_index and N[f.note_index]; if n and n.observed_decay_drop_db then text(10,H-20,'Decay drop '..fmt(n.observed_decay_drop_db,'%.1f')..' dB   Rate '..fmt(n.observed_decay_rate_db_per_sec,'%.1f')..' dB/s   Release candidate '..fmt(n.release_candidate_sec,'%.3fs')..'   Render end '..fmt(n.render_end_sec,'%.3fs'),colors.muted) else text(10,H-20,'Orange: raw | Green: guided / fast | Blue: macro / CC1 | Purple: micro / CC11 / changed note end',colors.muted) end
+  end
   local left=(gfx.mouse_cap&1)==1; local right=(gfx.mouse_cap&2)==2
   if left and not mouseprev then
     local clicked=false; for _,b in ipairs(buttons) do if gfx.mouse_x>=b.x and gfx.mouse_x<=b.x+b.w and gfx.mouse_y>=b.y and gfx.mouse_y<=b.y+b.h then b.fn(); clicked=true; break end end
@@ -96,7 +131,7 @@ local function draw()
   if right then if drag then start=clamp(drag.start-(gfx.mouse_x-drag.x)/(x1-x0)*span,lo,hi-span) else drag={x=gfx.mouse_x,start=start} end else drag=nil end
   if gfx.mouse_wheel~=0 then zoom(2^(-gfx.mouse_wheel/240),clamp((gfx.mouse_x-x0)/(x1-x0),0,1)); gfx.mouse_wheel=0 end
 end
-gfx.init('Vocal Expression Inspector v0.3',1020,680)
+gfx.init('Vocal Expression Inspector v0.4',1020,680)
 local function loop()
   local ch=gfx.getchar(); if ch<0 or ch==27 then gfx.quit(); return end
   local ok,err=xpcall(draw,debug.traceback); if not ok then gfx.quit(); R.MB(err,'VE Inspector',0); return end

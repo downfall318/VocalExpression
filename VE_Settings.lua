@@ -3,7 +3,7 @@ local M={}
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function enum(x,allowed,default) for _,v in ipairs(allowed) do if x==v then return x end end; return default end
 local function num(x,a,b,d,step) x=tonumber(x); if not x or x~=x then return d end; return clamp(math.floor(x/step+.5)*step,a,b) end
-function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5} end
+function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5} end
 function M.normalize(s)
   local d=M.defaults(); s=s or {}
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
@@ -12,6 +12,7 @@ function M.normalize(s)
   d.dr=num(s.dr,12,72,d.dr,1); d.env=enum(s.env,{'legacy','fast','macro','dual'},d.env)
   d.release=enum(s.release,{'natural','infer','ring'},d.release); d.tail=num(s.tail,0,10000,d.tail,1)
   d.custom=num(s.custom,1,119,d.custom,1); d.manual_vb=num(s.manual_vb,0,1,d.manual_vb,.01)
+  d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01)
   return d
 end
 function M.effective(s,profiles)
@@ -20,7 +21,7 @@ function M.effective(s,profiles)
   if d.env=='dual' and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
   return d
 end
-local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb'}
+local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity'}
 function M.encode(s) local a={}; for _,k in ipairs(keys) do a[#a+1]=tostring(s[k]) end; return table.concat(a,',') end
 function M.decode(str) local s={}; local i=0; for v in (str..','):gmatch('(.-),') do i=i+1; if keys[i] then s[keys[i]]=v end end; return M.normalize(s) end
 function M.open(R,g,profiles,summary,on_accept)
@@ -81,8 +82,8 @@ function M.open(R,g,profiles,summary,on_accept)
     hint(574,ring and 'Extends note lengths; does not synthesize decay. Same-pitch overlaps are capped.' or s.release=='infer' and 'Experimental: shorten quiet endings; may cut a deliberate diminuendo.' or 'Keep original note lengths; let the instrument determine the release.')
     local effective_cc=e.cc==-1 and profiles[e.name].cc or e.cc
     local desc=e.env=='dual' and 'CC1 + CC11' or effective_cc==0 and 'CC off' or 'CC'..effective_cc
-    text(24,608,'Output: '..desc..'  |  Bend: '..e.mode..'  |  Release: '..e.release,palette.accent,14)
-    text(24,630,e.mode~='off' and 'Match the instrument pitch-bend range manually.' or 'Original audio and MIDI are preserved. Settings are remembered.',palette.muted,12)
+    text(34,598,'Articulation sensitivity'); slider(210,596,365,s.sensitivity,0,1,.01,true,function(v) s.sensitivity=v end); text(600,598,math.floor(s.sensitivity*100+.5)..'%')
+    text(24,624,'Output: '..desc..'  |  Bend: '..e.mode..'  |  Release: '..e.release,palette.accent,14)
     button(24,651,112,30,'Reset defaults',function() s=M.defaults() end); button(562,651,95,30,'Cancel',function() close(false) end); button(667,651,135,30,'Analyze',function() close(true) end,true)
   end
   g.init('Vocal Expression - Render settings',W,H,0)
