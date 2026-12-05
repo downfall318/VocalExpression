@@ -28,3 +28,9 @@ Open **Compose** in the inspector, or register `VE_Composer.lua` as a separate R
 - Renders create a new MIDI take in one undo step. Frame reports and source items retain the original performance. Cached controls reflect the settings used when the report was generated.
 
 Run `texlua VE_composition_selftest.lua` for cache loading, vibrato rate under tempo changes, channel allocation, transposition, and the mocked graphical render path.
+
+### Expression curves
+
+Select a note in the Composer, open **Curves**, and switch between CC1, CC11 and CC7. The graph shows the recorded controller values when available. Choose **Shape → Swell**, **Accent**, or **Fade out**, or click the graph and drag vertically to set the nearest of five control points. The bright curve is the edited output and the muted trace is the original. **Restore** removes just this note's override for the selected lane. Render a new take to hear edits.
+
+CC1 behavior depends on the instrument mapping. CC11 controls expression and CC7 controls channel volume when the patch supports them. A simple listening test is to select a long note, apply **CC11 → Swell**, and solo the newly rendered performance. If the MIDI editor shows the ramp but the patch sounds steady, verify the patch's controller assignment. CC7 is MIDI channel volume, independent from REAPER's audio track fader. Articulation choices drive mapped keyswitches; they do not automatically apply these shapes.

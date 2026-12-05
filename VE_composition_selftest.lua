@@ -68,6 +68,27 @@ local function test()
   click(530,450)
   assert(#calls.MIDI_InsertNote==2 and calls.MIDI_InsertNote[1][7]==60 and calls.MIDI_InsertNote[2][7]==65 and #calls.MIDI_InsertCC>10)
   assert(calls.SetTrackSendInfo_Value and next(store))
+  G.line=function() end
+  click(358,282) -- curves for selected note
+  G.showmenu=function() return 3 end
+  click(50,321) -- CC7 volume
+  G.showmenu=function() return 1 end
+  click(225,321) -- swell
+  click(59,413) -- drag the first point near zero
+  assert(store[framePath..'|2/cc7']:match('^%d+,42,78,106,124$'))
+  local first=#calls.MIDI_InsertCC+1
+  click(530,450)
+  local values={}
+  for i=first,#calls.MIDI_InsertCC do
+    local event=calls.MIDI_InsertCC[i]
+    if event[5]==0xB0 and event[7]==7 then
+      assert(event[4]>=1920)
+      values[#values+1]=event[8]
+    end
+  end
+  assert(#values>20 and values[1]<20 and values[#values]>120)
+  click(355,321) -- restore the recorded lane
+  assert(store[framePath..'|2/cc7']=='')
 end
 local ok,err=xpcall(test,debug.traceback)
 os.remove(framePath); os.remove(notePath)
