@@ -77,7 +77,7 @@ local function save()
   set(index,table.concat({e.vibrato,e.bend,e.art,e.transpose,e.velocity},','))
 end
 local function pitchName(p)
-  return ({'C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'})[p%12+1]..(p//12-1)
+  return ({'C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'})[p%12+1]..math.floor(p/12-1)
 end
 local function articulation(n,edit)
   if edit.art=='auto' then return M.articulation(n) or 'sustain' end
@@ -134,40 +134,124 @@ local function render()
 end
 local function open()
   local hit,previous={},false
-  local function text(x,y,s) gfx.set(.9,.93,.95); gfx.x,gfx.y=x,y; gfx.drawstr(s) end
-  local function button(x,y,w,s,fn)
-    gfx.set(.16,.23,.28); gfx.rect(x,y,w,30,1); text(x+8,y+6,s)
-    hit[#hit+1]={x=x,y=y,w=w,fn=fn}
-  end
   local mapArt='sustain'
+  local pageSize=8
+  local tab='Note'
+  local bg={.065,.085,.10}
+  local surface={.105,.14,.16}
+  local control={.16,.21,.23}
+  local mint={.46,.88,.76}
+  local ink={.90,.94,.94}
+  local soft={.65,.73,.74}
+  local function box(x,y,w,h,c)
+    gfx.set(table.unpack(c)); gfx.rect(x,y,w,h,1)
+  end
+  local function text(x,y,s,c,size)
+    gfx.setfont(1,'Arial',size or 15); gfx.set(table.unpack(c or ink))
+    gfx.x,gfx.y=x,y; gfx.drawstr(s)
+  end
+  local function target(x,y,w,h,fn)
+    hit[#hit+1]={x=x,y=y,w=w,h=h,fn=fn}
+  end
+  local function button(x,y,w,s,fn,accent)
+    box(x,y,w,30,accent and mint or control)
+    text(x+8,y+6,s,accent and bg or ink)
+    target(x,y,w,30,fn)
+  end
+  local function roll(y,h,w)
+    local first=((index-1)//pageSize)*pageSize+1
+    local last=math.min(#notes,first+pageSize-1)
+    local left,right=65,w-16
+    local t0,t1=notes[first].start_sec,notes[last].end_sec
+    local function X(t) return left+(right-left)*(t-t0)/(t1-t0) end
+    local low,high=127,0
+    local used={}
+    for i=first,last do
+      local p=notes[i].midi_pitch+edits[i].transpose
+      low,high=math.min(low,p),math.max(high,p); used[p]=true
+    end
+    low=math.max(0,low-1); high=math.min(127,high+1)
+    local rows={}
+    for p=high,low,-1 do
+      if high-low<=15 or used[p] then rows[#rows+1]=p end
+    end
+    local rh=h/#rows
+    local ypos={}
+    local black={[1]=true,[3]=true,[6]=true,[8]=true,[10]=true}
+    for j,p in ipairs(rows) do
+      local yy=y+(j-1)*rh
+      ypos[p]=yy
+      box(16,yy,left-17,rh-1,black[p%12] and control or {.72,.78,.78})
+      if rh>=12 or used[p] then text(21,yy+math.max(0,(rh-14)/2),pitchName(p),black[p%12] and ink or bg,math.max(9,math.min(14,rh-1))) end
+      box(left,yy,right-left,math.max(1,rh-1),black[p%12] and {.085,.112,.13} or surface)
+    end
+    for j=0,3 do
+      local t=t0+(t1-t0)*j/4
+      box(X(t),y,1,h,control); text(X(t)+2,y+h+2,string.format('%.2fs',t),soft,12)
+    end
+    for i=first,last do
+      local n=notes[i]; local p=n.midi_pitch+edits[i].transpose
+      local x,yy=X(n.start_sec),ypos[p]
+      local width=math.max(1,X(n.end_sec)-x)
+      box(x,yy+1,math.max(1,width-1),math.max(1,rh-2),i==index and mint or {.31,.52,.57})
+      if width>35 and rh>=15 then text(x+4,yy+(rh-14)/2,pitchName(p),i==index and bg or ink,13) end
+      target(x,yy,width,rh,function() index=i; tab='Note' end)
+    end
+  end
   local function draw()
     hit={}
-    gfx.set(.07,.09,.11); gfx.rect(0,0,gfx.w,gfx.h,1)
-    gfx.setfont(1,'Arial',15)
+    local w,h=gfx.w,gfx.h
+    box(0,0,w,h,bg)
+    if w<610 or h<480 then text(16,16,'Resize the composer to at least 610 x 480.'); return end
     local n,e=notes[index],edits[index]
     local dest=destination()
-    button(12,10,120,'Open report',choose)
-    text(144,16,path:match('[^/\\]+$') or path)
-    button(12,55,55,'Prev',function() index=math.max(1,index-1) end)
-    button(72,55,55,'Next',function() index=math.min(#notes,index+1) end)
-    text(144,62,string.format('Note %d / %d    %s    %.3f s',index,#notes,pitchName(n.midi_pitch+e.transpose),n.start_sec))
-    text(12,105,'Pitch gesture')
-    button(140,98,100,math.floor(e.bend*100)..'%',function() e.bend=menu({0,.5,1,1.5,2},e.bend) or e.bend; save() end)
-    text(265,105,n.vibrato_cos_cents and string.format('Vibrato %.1f Hz',n.vibrato_hz) or 'No fitted vibrato')
-    if n.vibrato_cos_cents then
-      button(428,98,85,math.floor(e.vibrato*100)..'%',function() e.vibrato=menu({0,.5,1,1.5,2},e.vibrato) or e.vibrato; save() end)
-    end
-    text(12,149,'Articulation')
-    button(140,141,180,e.art=='auto' and ('Auto: '..(M.articulation(n) or 'sustain')) or e.art,function() e.art=menu(labels,e.art) or e.art; save() end)
-    text(12,192,'Extra gate')
-    button(140,184,100,math.floor(tail*1000+.5)..' ms',function()
-      tail=(menu({0,50,100,250,500,1000,2000},tail*1000) or tail*1000)/1000; set('tail',tostring(tail))
-    end)
-    text(12,235,'Destination: '..(profile(dest) or 'unrouted MIDI track'))
-    if dest then
-      button(12,261,165,mapArt,function() mapArt=menu({'sustain',table.unpack(M.labels)},mapArt) or mapArt end)
+    text(16,12,'Expression Composer',ink,22)
+    button(w-136,10,120,'Open report...',choose)
+    text(16,48,'Melody',mint,18)
+    button(w-292,44,52,'Prev',function() index=math.max(1,index-1) end)
+    button(w-234,44,52,'Next',function() index=math.min(#notes,index+1) end)
+    button(w-176,44,160,pageSize..' notes per page',function() pageSize=menu({4,8,16},pageSize) or pageSize end)
+    local rollHeight=math.min(270,h-330)
+    roll(83,rollHeight,w)
+    local y=83+rollHeight+24
+    button(16,y,124,'Note editor',function() tab='Note' end,tab=='Note')
+    button(146,y,175,'Instrument setup',function() tab='Instrument' end,tab=='Instrument')
+    box(16,y+36,w-32,126,surface)
+    if tab=='Note' then
+      text(26,y+42,string.format('%s    |    Note %d of %d    |    %.2f to %.2f s',pitchName(n.midi_pitch+e.transpose),index,#notes,n.start_sec,n.end_sec),ink,17)
+      local width=(w-74)/4
+      local function field(i,label,value,fn)
+        local x=26+(i-1)*(width+8)
+        text(x,y+73,label,soft,13); button(x,y+90,width,value,fn)
+      end
+      field(1,'Output pitch',pitchName(n.midi_pitch+e.transpose),function()
+        local choices={}
+        for p=math.max(0,n.midi_pitch-12),math.min(127,n.midi_pitch+12) do choices[#choices+1]=pitchName(p) end
+        local v=menu(choices,pitchName(n.midi_pitch+e.transpose))
+        for j,name in ipairs(choices) do if name==v then e.transpose=math.max(0,n.midi_pitch-12)+j-1-n.midi_pitch; save(); break end end
+      end)
+      field(2,'Velocity',tostring(e.velocity),function()
+        local choices={n.baseline_velocity}
+        for _,v in ipairs({16,32,48,64,80,96,112,127}) do if v~=n.baseline_velocity then choices[#choices+1]=v end end
+        e.velocity=menu(choices,e.velocity) or e.velocity; save()
+      end)
+      field(3,'Pitch movement',math.floor(e.bend*100)..'%',function() e.bend=menu({0,.5,1,1.5,2},e.bend) or e.bend; save() end)
+      if n.vibrato_cos_cents then
+        field(4,'Vibrato depth',math.floor(e.vibrato*100)..'%',function() e.vibrato=menu({0,.5,1,1.5,2},e.vibrato) or e.vibrato; save() end)
+      else text(26+3*(width+8),y+94,'No fitted vibrato',soft) end
+      button(26,y+126,205,'Articulation: '..(e.art=='auto' and ('Auto / '..(M.articulation(n) or 'sustain')) or e.art),function() e.art=menu(labels,e.art) or e.art; save() end)
+      local function edge(v) return v and string.format('%+.0fc',v) or '--' end
+      text(244,y+133,'Entry '..edge(n.headCents)..'    Ending '..edge(n.tailCents)..(n.vibrato_hz and string.format('    Vibrato %.1f Hz',n.vibrato_hz) or ''),soft)
+    else
+      text(26,y+42,'Destination: '..(profile(dest) or 'unrouted MIDI track'),ink,17)
+      button(26,y+70,163,'Bend: '..bendMode,function() bendMode=menu({'Centered','Raw','Off'},bendMode) or bendMode; set('bendMode',bendMode) end)
+      button(197,y+70,170,'Extra gate: '..math.floor(tail*1000+.5)..' ms',function()
+        tail=(menu({0,50,100,250,500,1000,2000},tail*1000) or tail*1000)/1000; set('tail',tostring(tail))
+      end)
+      if dest then
+        button(26,y+122,145,mapArt,function() mapArt=menu({'sustain',table.unpack(M.labels)},mapArt) or mapArt end)
       local key=mapped(dest,mapArt)
-      button(188,261,185,key and ('Switch: '..pitchName(key)..' ('..key..')') or 'Keyswitch: off',function()
+      button(178,y+122,180,key and ('Switch: '..pitchName(key)..' ('..key..')') or 'Keyswitch: off',function()
         local octave=menu({'Off',-1,0,1,2,3,4,5,6,7,8,9})
         if octave==nil then return end
         local value=''
@@ -182,39 +266,22 @@ local function open()
         else R.SetExtState(section,profileSlot..'|'..mapArt,value,true) end
       end)
     end
-    if dest then button(382,261,157,profileSlot,function()
-      profileSlot=menu(slots,profileSlot) or profileSlot; set('profileSlot',profileSlot)
-    end) end
-    button(330,396,178,'Bend: '..bendMode,function()
-      bendMode=menu({'Centered','Raw','Off'},bendMode) or bendMode; set('bendMode',bendMode)
-    end)
-    text(12,310,'Uses current project tempo. Set the instrument bend range to +/-2 semitones.')
-    text(12,334,'Overlapping gates use separate MIDI channels. Choose an omni-channel patch.')
-    local function edgeLabel(v,lo,hi)
-      if not v then return 'unresolved' end
-      return string.format('%s (%+.0f c)',v< -25 and lo or v>25 and hi or 'level',v)
+      if dest then
+        button(365,y+122,160,profileSlot,function() profileSlot=menu(slots,profileSlot) or profileSlot; set('profileSlot',profileSlot) end)
+        text(26,y+103,'Keyswitch mapping',soft,13)
+      else text(26,y+122,'Select an instrument track in REAPER to configure keyswitches.',soft) end
     end
-    text(12,364,'Entry: '..edgeLabel(n.headCents,'scoop','high entry')..'    Ending: '..edgeLabel(n.tailCents,'fall','lift'))
-    button(12,396,150,'Transpose: '..e.transpose,function()
-      local choices={}
-      for p=math.max(-12,-n.midi_pitch),math.min(12,127-n.midi_pitch) do choices[#choices+1]=p end
-      e.transpose=menu(choices,e.transpose) or e.transpose; save()
-    end)
-    button(174,396,145,'Velocity: '..e.velocity,function()
-      local choices={n.baseline_velocity}
-      for _,v in ipairs({16,32,48,64,80,96,112,127}) do if v~=n.baseline_velocity then choices[#choices+1]=v end end
-      e.velocity=menu(choices,e.velocity) or e.velocity; save()
-    end)
-    button(12,440,210,'Render new MIDI take',render)
+    text(16,h-42,tab=='Note' and 'Click a note to edit its expression.' or 'Use +/-2 semitone bends and per-channel expression.',soft,14)
+    button(w-199,h-49,183,'Render new MIDI take',render,true)
   end
-  gfx.init('Vocal Expression Composer',650,492)
+  gfx.init('Vocal Expression Composer',840,590)
   local function loop()
     if R.EnumProjects(-1,'')~=project or gfx.getchar()<0 then gfx.quit(); return end
     draw()
     local down=gfx.mouse_cap&1==1
     if down and not previous then
       for _,b in ipairs(hit) do
-        if gfx.mouse_x>=b.x and gfx.mouse_x<=b.x+b.w and gfx.mouse_y>=b.y and gfx.mouse_y<=b.y+30 then
+        if gfx.mouse_x>=b.x and gfx.mouse_x<=b.x+b.w and gfx.mouse_y>=b.y and gfx.mouse_y<=b.y+b.h then
           local ok,err=pcall(b.fn); if not ok then R.MB(tostring(err),'Composer',0) end
           break
         end
