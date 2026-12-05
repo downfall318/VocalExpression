@@ -1,10 +1,11 @@
--- @description Vocal Expression: Analyze original vocal and render expressive MIDI (v0.3.1)
--- @version 0.3.1
+-- @description Vocal Expression: Analyze original vocal and render expressive MIDI (v0.4)
+-- @version 0.4
 -- @author OpenAI
 -- Requires stock REAPER 7 recommended; no extensions. See README.
 local R=reaper
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local D=dofile(dir..'VE_core.lua'); local E=dofile(dir..'VE_dynamics.lua'); local profiles=dofile(dir..'VE_profiles.lua'); local T=dofile(dir..'VE_decay.lua')
+local acoustic=dofile(dir..'VE_acoustics.lua')
 local function fail(s) R.MB(s,'Vocal Expression',0) end
 local function check(ok,s) if not ok then error(s,0) end end
 local function pos(i) return R.GetMediaItemInfo_Value(i,'D_POSITION') end
@@ -33,7 +34,7 @@ local function run(config)
   check(math.abs(R.GetMediaItemTakeInfo_Value(at,'D_PLAYRATE')-1)<1e-6 and R.GetTakeNumStretchMarkers(at)==0 and math.abs(R.GetMediaItemTakeInfo_Value(at,'D_PITCH'))<1e-6,'Analyze the original vocal at 1x speed, zero pitch shift, and without stretch markers.')
   check(R.GetMediaItemInfo_Value(audio,'B_LOOPSRC')==0 or R.GetMediaItemTakeInfo_Value(at,'D_STARTOFFS')+len(audio)<=R.GetMediaSourceLength(R.GetMediaItemTake_Source(at))+0.001,'Looped audio is not supported.')
   local a0,a1=pos(audio),pos(audio)+len(audio); local m0,m1=pos(midi),pos(midi)+len(midi)
-  check(a1-a0>=0.1 and a1-a0<=180,'Use one phrase between 0.1 and 180 seconds for v0.3.')
+  check(a1-a0>=0.1 and a1-a0<=180,'Use one phrase between 0.1 and 180 seconds.')
   local src_len,is_qn=R.GetMediaSourceLength(R.GetMediaItemTake_Source(mt))
   if R.GetMediaItemInfo_Value(midi,'B_LOOPSRC')~=0 then
     local visible=is_qn and (R.TimeMap2_timeToQN(0,m1)-R.TimeMap2_timeToQN(0,m0)) or len(midi)
@@ -86,6 +87,7 @@ local function run(config)
   local src=R.GetMediaItemTake_Source(at); local channels=R.GetMediaSourceNumChannels(src)
   check(channels==1 or channels==2,'Use a mono or stereo vocal recording.')
   local buf=R.new_array(win*channels); local frames={}; local total=math.ceil((a1-a0)/hop); local index=0
+  local measure=acoustic.analyzer(sr)
   local function read_frame(t)
     local start=t-win/(2*sr); local first=math.max(0,math.ceil((a0-start)*sr-1e-7)); local last=math.min(win,math.floor((a1-start)*sr+1e-7))
     local x={}; for j=1,win do x[j]=0 end
@@ -95,7 +97,7 @@ local function run(config)
       check(ret>=0,'Audio read failed.')
       if ret==1 then for j=0,count-1 do local sum=0; for c=1,channels do sum=sum+buf[j*channels+c] end; x[first+j+1]=sum/channels end end
     end
-    local f=D.frame(x,sr,60,1100); f.t=t; return f
+    local f=D.frame(x,sr,60,1100); f.t=t; measure(x,f); return f
   end
   local function unchanged()
     check(R.EnumProjects(-1,'')==project,'Project changed during analysis.')
@@ -115,6 +117,8 @@ local function run(config)
     check(voiced>0,'No reliable voiced pitch found. Check the original vocal, solo/mute state and signal level.')
     D.analyze_notes(notes,frames,hop,gate)
     local segments=E.analyze(frames,hop,gate,ref); E.note_features(notes); T.analyze(notes,hop,release,tail,gate)
+    acoustic.events(frames,gate,config.sensitivity or .5,hop)
+    acoustic.score(notes,frames,hop)
     for _,f in ipairs(frames) do f.controls=E.controls(f,ref,dr,profile,cc,env) end
     -- Reports are independent of interpretation, and preserve raw pitch even when bend output is disabled.
     local report_dir=R.GetResourcePath()..'/VocalExpressionReports'; R.RecursiveCreateDirectory(report_dir,0)
@@ -126,15 +130,16 @@ local function run(config)
     local function row(f,t) local s={}; for i=1,t.n do local v=t[i]; s[i]=type(v)=='number' and number(v) or (v or '') end; assert(f:write(table.concat(s,',')..'\n')) end
     local function pack(...) return table.pack(...) end
     write(framepath,function(f)
-      f:write('project_sec,relative_sec,project_qn,rms,dbfs,peak,zero_cross_fraction,f0_hz,pitch_confidence,voiced,raw_midi,accepted_midi,isolated_outlier,note_index,raw_cents_vs_midi,centered_cents,relative_db,guided_f0_hz,guided_confidence,tracker_changed,accepted_cents_vs_midi,candidate_count,amplitude_active,dynamics_segment,fast_dbfs,macro_dbfs,micro_db,attack_slope_db_per_sec,transient_db,render_cc1,render_cc11,render_selected_cc\n')
-      for _,x in ipairs(frames) do row(f,pack(x.t,x.t-a0,R.TimeMap2_timeToQN(project,x.t),x.rms,x.db,x.peak,x.zcr,x.hz,x.confidence,x.voiced and 1 or 0,x.rawmidi,x.pitch,x.outlier and 1 or 0,x.note,x.raw_cents,x.centered_cents,x.db-ref,x.guided_hz,x.guided_confidence,x.tracker_changed and 1 or 0,x.pitch and x.note and 100*(x.pitch-notes[x.note].pitch) or nil,#(x.candidates or {}),x.active and 1 or 0,x.segment,x.fast_db,x.macro_db,x.micro_db,x.attack_slope,x.transient_db,x.controls[1],x.controls[11],env~='dual' and x.controls[cc] or nil)) end
+      f:write('project_sec,relative_sec,project_qn,rms,dbfs,peak,zero_cross_fraction,f0_hz,pitch_confidence,voiced,raw_midi,accepted_midi,isolated_outlier,note_index,raw_cents_vs_midi,centered_cents,relative_db,guided_f0_hz,guided_confidence,tracker_changed,accepted_cents_vs_midi,candidate_count,amplitude_active,dynamics_segment,fast_dbfs,macro_dbfs,micro_db,attack_slope_db_per_sec,transient_db,render_cc1,render_cc11,render_selected_cc,spectral_flux,centroid_hz,hnr_db,low_power,mid_power,high_power,acoustic_onset,acoustic_offset,consonant_score,rearticulation_event\n')
+      for _,x in ipairs(frames) do row(f,pack(x.t,x.t-a0,R.TimeMap2_timeToQN(project,x.t),x.rms,x.db,x.peak,x.zcr,x.hz,x.confidence,x.voiced and 1 or 0,x.rawmidi,x.pitch,x.outlier and 1 or 0,x.note,x.raw_cents,x.centered_cents,x.db-ref,x.guided_hz,x.guided_confidence,x.tracker_changed and 1 or 0,x.pitch and x.note and 100*(x.pitch-notes[x.note].pitch) or nil,#(x.candidates or {}),x.active and 1 or 0,x.segment,x.fast_db,x.macro_db,x.micro_db,x.attack_slope,x.transient_db,x.controls[1],x.controls[11],env~='dual' and x.controls[cc] or nil,x.flux,x.centroid,x.hnr,string.format("%.9g",x.low_power),string.format("%.9g",x.mid_power),string.format("%.9g",x.high_power),x.onset and 1 or 0,x.offset and 1 or 0,x.consonant,x.reAttack and 1 or 0)) end
     end)
     write(notepath,function(f)
-      f:write('note_index,start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,median_sung_midi,median_offset_cents,voiced_fraction,first_voiced_sec,last_voiced_sec,level_p75_dbfs,attack_peak_dbfs,attack_rise_ms,vibrato_hz,vibrato_half_depth_cents,vibrato_fit_score,vibrato_span_sec,gap_from_previous_sec,boundary_voiced_fraction,transition_candidate,amplitude_active_fraction,macro_mean_dbfs,micro_span_db,attack_slope_peak_db_per_sec,attack_transient_peak_db,observed_decay_drop_db,observed_decay_span_sec,observed_decay_rate_db_per_sec,release_candidate_sec,render_end_sec\n')
-      for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end)) end
+      f:write('note_index,start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,median_sung_midi,median_offset_cents,voiced_fraction,first_voiced_sec,last_voiced_sec,level_p75_dbfs,attack_peak_dbfs,attack_rise_ms,vibrato_hz,vibrato_half_depth_cents,vibrato_fit_score,vibrato_span_sec,gap_from_previous_sec,boundary_voiced_fraction,transition_candidate,amplitude_active_fraction,macro_mean_dbfs,micro_span_db,attack_slope_peak_db_per_sec,attack_transient_peak_db,observed_decay_drop_db,observed_decay_span_sec,observed_decay_rate_db_per_sec,release_candidate_sec,render_end_sec,acoustic_onset_sec,acoustic_offset_sec,consonant_score,legato_score,staccato_score,marcato_score,portamento_score,rearticulation_score\n')
+      for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score)) end
     end)
     write(stem..'_metadata.txt',function(f)
-      f:write('Vocal Expression v0.3.1\nSource: ', R.GetMediaSourceFileName(src,''),'\nAudio item start/end sec: ',a0,' / ',a1,'\nSample rate: ',sr,'\nHop seconds: ',hop,'\nPitch window samples: ',win,'\nReference dBFS (voiced p95): ',ref,'\nGate dBFS: ',gate,'\nProfile: ',name,'\nCC: ',cc,'\nBend mode/range: ',mode,' / ',br,'\nVelocity blend: ',vb,'\nDynamic range dB: ',dr,'\nEnvelope mode: ',env,'\nEnvelope sigma fast/slow seconds: 0.025 / 0.150\nDynamics segments: ',segments,'\nDual CC11 neutral: 100; sensitivity: 2.5 units/dB; min/max 55/127\nRelease mode: ',release,'\nRing extra gate ms: ',tail,'\n')
+      f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')
+      f:write('Vocal Expression v0.4\nSource: ', R.GetMediaSourceFileName(src,''),'\nAudio item start/end sec: ',a0,' / ',a1,'\nSample rate: ',sr,'\nHop seconds: ',hop,'\nPitch window samples: ',win,'\nReference dBFS (voiced p95): ',ref,'\nGate dBFS: ',gate,'\nProfile: ',name,'\nCC: ',cc,'\nBend mode/range: ',mode,' / ',br,'\nVelocity blend: ',vb,'\nDynamic range dB: ',dr,'\nEnvelope mode: ',env,'\nEnvelope sigma fast/slow seconds: 0.025 / 0.150\nDynamics segments: ',segments,'\nDual CC11 neutral: 100; sensitivity: 2.5 units/dB; min/max 55/127\nRelease mode: ',release,'\nRing extra gate ms: ',tail,'\n')
     end)
     R.SetExtState('VocalExpression','last_frames',framepath,true)
     local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir),'Vocal Expression',4)
@@ -146,7 +151,7 @@ local function run(config)
     local o0=math.min(m0,notes[1].s); local o1=m1; for _,n in ipairs(notes) do o1=math.max(o1,n.render_end) end; o1=o1+0.02
     local item=R.CreateNewMIDIItemInProj(output_track,o0,o1,false); check(item,'Could not create MIDI item.')
     R.SetMediaItemInfo_Value(item,'C_BEATATTACHMODE',1); R.SetMediaItemInfo_Value(item,'B_LOOPSRC',0)
-    local take=R.GetActiveTake(item); R.GetSetMediaItemTakeInfo_String(take,'P_NAME','VE v0.3.1 | '..mode,true)
+    local take=R.GetActiveTake(item); R.GetSetMediaItemTakeInfo_String(take,'P_NAME','VE v0.4 | '..mode,true)
     R.MIDI_DisableSort(take)
     local function ppq(t) return R.MIDI_GetPPQPosFromProjTime(take,t) end
     local function send(t,kind,ch,a,b) check(R.MIDI_InsertCC(take,false,false,ppq(t),kind,ch,a,b),'MIDI controller insert failed.') end
