@@ -52,6 +52,22 @@ for _,b in ipairs(burst) do
   end
 end
 assert(consonant>.6 and reattack)
+-- A sustained, bright decaying fricative has positive spectral flux even as
+-- its envelope fades. Two separate bursts should produce exactly two attacks.
+local tail=phrase(function(t)
+  local function hiss(start)
+    local age=t-start
+    if age<0 or age>=.145 then return 0 end
+    local i=math.floor(age*sr)%1199+2
+    return (noise[i]-noise[i-1])*math.exp(-age/.075)
+  end
+  return tone(t)*.4+hiss(.12)+hiss(.39)
+end)
+local attacks={}
+for _,b in ipairs(tail) do
+  if b.reAttack then attacks[#attacks+1]=b.t end
+end
+assert(#attacks==2 and math.abs(attacks[1]-.12)<.025 and math.abs(attacks[2]-.39)<.025)
 local pair={{s=.1,e=.3},{s=.3,e=.5,boundary_voicing=1}}
 local clean=phrase(tone)
 for _,b in ipairs(clean) do

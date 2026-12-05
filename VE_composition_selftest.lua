@@ -1,0 +1,74 @@
+local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or './'
+local M=dofile(dir..'VE_composition.lua')
+local D=dofile(dir..'VE_core.lua')
+local temp=os.tmpname()
+os.remove(temp)
+local framePath=temp..'_frames.csv'
+local notePath=temp..'_notes.csv'
+local function write(path,s)
+  local f=assert(io.open(path,'w')); assert(f:write(s)); assert(f:close())
+end
+local function test()
+  local fs={}
+  local lines={'project_sec,note_index,centered_cents,render_cc1,render_cc11'}
+  for k=0,99 do
+    local t=k/100
+    local cents=35*math.cos(2*math.pi*5*t)
+    fs[#fs+1]={t=t,pitch=60+cents/100}
+    lines[#lines+1]=table.concat({t,1,cents,75,100},',')
+  end
+  local fit=assert(D.vibrato(fs,.01))
+  assert(math.abs(fit.rate-5)<.2)
+  write(framePath,table.concat(lines,'\n'))
+  local hdr='start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,vibrato_hz,vibrato_cos_cents,vibrato_sin_cents,vibrato_origin_sec,vibrato_start_sec,vibrato_end_sec'
+  write(notePath,hdr..'\n'..table.concat({0,1,0,2,60,80,fit.rate,fit.cos_coeff,fit.sin_coeff,fit.origin,fit.first,fit.last},',')..'\n1,2,2,4,64,85,,,,,,')
+  local notes=M.load(framePath)
+  local plan=M.plan(notes,{},function(q) return q end,.25)
+  assert(plan[1].ch~=plan[2].ch and plan[1].finish==2.25)
+  assert(M.sourceTime(.05,1,2)==.05 and math.abs(M.sourceTime(1.95,1,2)-.95)<1e-8)
+  local bends={}
+  M.expression(plan[1],function(t,k,v) if k=='bend' then bends[#bends+1]={t=t,v=v} end end)
+  local crossings=0
+  for i=2,#bends do
+    if bends[i].t<1.8 and bends[i].v>8192 and bends[i-1].v<=8192 then crossings=crossings+1 end
+  end
+  assert(crossings==9,'Vibrato rate changed on a doubled-duration note')
+  plan[1].edit.vibrato=0
+  M.expression(plan[1],function(_,k,v) if k=='bend' then assert(math.abs(v-8192)<65) end end)
+  local flat=M.plan(notes,{},function(q) return q end,0)
+  assert(flat[1].ch==flat[2].ch)
+  local switched=M.plan(notes,{},function(q) return q end,0,function() return 24 end)
+  assert(switched[2].setup<switched[2].s and switched[2].ch~=switched[1].ch)
+  -- Exercise the graphical action, project edit persistence and REAPER event calls.
+  local calls,store={},{}
+  local queue
+  local function record(k,...) calls[k]=calls[k] or {}; table.insert(calls[k],{...}); return true end
+  local R={
+    EnumProjects=function() return 1 end,GetProjExtState=function(_,_,k) return 1,store[k] or '' end,
+    SetProjExtState=function(_,_,k,v) store[k]=v end,GetSelectedTrack=function() return 3 end,
+    TrackFX_GetFXName=function() return true,'Test patch' end,GetTrackGUID=function() return 'track' end,
+    TimeMap2_QNToTime=function(_,q) return q end,CountTracks=function() return 1 end,
+    GetTrack=function() return 2 end,CreateTrackSend=function() return 0 end,
+    CreateNewMIDIItemInProj=function() return 4 end,GetActiveTake=function() return 5 end,
+    MIDI_GetPPQPosFromProjTime=function(_,t) return 960*t end,defer=function(fn) queue=fn end,
+    MB=function(message) error(message) end
+  }
+  for _,k in ipairs({'Undo_BeginBlock2','InsertTrackAtIndex','GetSetMediaTrackInfo_String','SetTrackSendInfo_Value','SetMediaItemInfo_Value','MIDI_DisableSort','MIDI_InsertNote','MIDI_InsertCC','MIDI_Sort','UpdateItemInProject','UpdateArrange','Undo_EndBlock2'}) do
+    R[k]=function(...) return record(k,...) end
+  end
+  local G={mouse_cap=0,getchar=function() return 0 end,w=650,h=492,showmenu=function() return 14 end}
+  for _,k in ipairs({'init','rect','drawstr','setfont','set','update','quit'}) do G[k]=function() end end
+  reaper,gfx=R,G
+  assert(loadfile(dir..'VE_Composer.lua'))(framePath)
+  local function click(x,y)
+    G.mouse_x,G.mouse_y,G.mouse_cap=x,y,1; queue(); G.mouse_cap=0; queue()
+  end
+  click(40,406)
+  click(40,450)
+  assert(#calls.MIDI_InsertNote==2 and calls.MIDI_InsertNote[1][7]==61 and #calls.MIDI_InsertCC>10)
+  assert(calls.SetTrackSendInfo_Value and next(store))
+end
+local ok,err=xpcall(test,debug.traceback)
+os.remove(framePath); os.remove(notePath)
+assert(ok,err)
+print('Cached reports, fitted vibrato, tempo scaling, channel allocation, persisted edits and graphical render passed.')

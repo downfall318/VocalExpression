@@ -1,0 +1,158 @@
+-- Cached expression model. All times are seconds except explicitly named QN fields.
+local M={}
+local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
+local function fields(s)
+  local result={}
+  for v in (s:gsub('\r$','')..','):gmatch('(.-),') do result[#result+1]=v end
+  return result
+end
+local function csv(path,required)
+  local file=assert(io.open(path,'r'))
+  local ok,rows=pcall(function()
+    local cols=fields(assert(file:read('*l'),'Empty report'))
+    local result={}
+    for line in file:lines() do
+      local r={}
+      for i,v in ipairs(fields(line)) do r[cols[i]]=tonumber(v) end
+      for _,k in ipairs(required) do assert(r[k] and math.abs(r[k])<math.huge,'Invalid report field '..k) end
+      result[#result+1]=r
+    end
+    assert(#result>0,'Empty report')
+    return result
+  end)
+  file:close()
+  assert(ok,rows)
+  return rows
+end
+function M.load(path)
+  assert(path:match('_frames%.csv$'),'Choose a VE frame report')
+  local notes=csv(path:gsub('_frames%.csv$','_notes.csv'),{'start_sec','end_sec','start_qn','end_qn','midi_pitch','baseline_velocity'})
+  for _,n in ipairs(notes) do
+    assert(n.end_qn>n.start_qn and n.end_sec>n.start_sec,'Invalid note duration')
+    n.frames={}
+  end
+  -- Older note reports stored the selected controller only in the sibling metadata.
+  if not notes[1].selected_cc then
+    local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
+    if meta then
+      local cc
+      for line in meta:lines() do
+        cc=tonumber(line:match('^CC:%s*(%d+)'))
+        if cc then break end
+      end
+      meta:close()
+      for _,n in ipairs(notes) do n.selected_cc=cc end
+    end
+  end
+  local frames=csv(path,{'project_sec'})
+  for _,f in ipairs(frames) do
+    local n=notes[f.note_index]
+    if n then n.frames[#n.frames+1]=f end
+  end
+  return notes
+end
+function M.vibrato(n,t)
+  if not n.vibrato_cos_cents or t<n.vibrato_start_sec or t>n.vibrato_end_sec then return 0 end
+  local phase=2*math.pi*n.vibrato_hz*(t-n.vibrato_origin_sec)
+  return n.vibrato_cos_cents*math.cos(phase)+n.vibrato_sin_cents*math.sin(phase)
+end
+-- Reserve physical time for attack and release; stretch the sustain between them.
+function M.sourceTime(elapsed,source,dest)
+  local edge=math.min(.08,.25*source,.25*dest)
+  if elapsed<=edge then return elapsed end
+  if elapsed>=dest-edge then return source-(dest-elapsed) end
+  return edge+(elapsed-edge)*(source-2*edge)/(dest-2*edge)
+end
+-- Direction of a resolved vocal inflection relative to the stable note body.
+-- Use robust edge/body medians after subtracting fitted periodic motion.
+function M.gesture(n)
+  local duration=n.end_sec-n.start_sec
+  local edge=math.min(.1,duration*.25)
+  local head,body,tail={},{},{}
+  for _,f in ipairs(n.frames) do
+    if f.centered_cents then
+      local t=f.project_sec-n.start_sec
+      local bucket=t<edge and head or t>=duration-edge and tail or body
+      bucket[#bucket+1]=f.centered_cents-M.vibrato(n,f.project_sec)
+    end
+  end
+  local function median(values)
+    if #values<3 then return end
+    table.sort(values)
+    return (values[(#values+1)//2]+values[(#values+2)//2])/2
+  end
+  local h,b,t=median(head),median(body),median(tail)
+  return h and b and h-b or nil,t and b and t-b or nil
+end
+M.labels={'legato','staccato','marcato','portamento','rearticulation'}
+function M.articulation(n)
+  local best,score=nil,.55
+  for _,label in ipairs(M.labels) do
+    local v=n[label..'_score'] or 0
+    if v>score then best,score=label,v end
+  end
+  return best
+end
+-- Assign independent ordinary MIDI channels, including during extended gates.
+function M.plan(notes,edits,time,tail,keyswitch)
+  local plan,occupied={},{}
+  for i,n in ipairs(notes) do
+    local s,e=time(n.start_qn),time(n.end_qn)
+    assert(e>s and (i==1 or s>=plan[i-1].s),'Invalid tempo mapping or note order')
+    local edit=edits[i] or {}
+    local key=keyswitch and keyswitch(n,edit)
+    local setup=key and math.max(0,s-.012) or s
+    setup=math.min(s,setup)
+    local channel
+    for ch=0,15 do
+      if (occupied[ch] or -math.huge)<=setup then channel=ch; break end
+    end
+    assert(channel,'More than 16 simultaneous gates. Reduce resonance.')
+    occupied[channel]=e+tail
+    plan[i]={s=s,e=e,finish=e+tail,ch=channel,n=n,edit=edit,setup=setup,key=key}
+  end
+  return plan
+end
+function M.expression(p,emit)
+  local n,edit=p.n,p.edit
+  local src,dst=n.end_sec-n.start_sec,p.e-p.s
+  local j,last=1,{}
+  local entry=0
+  if n.vibrato_start_sec then
+    local a,b=0,dst
+    for _=1,20 do
+      local m=(a+b)/2
+      if n.start_sec+M.sourceTime(m,src,dst)<n.vibrato_start_sec then a=m else b=m end
+    end
+    entry=b
+  end
+  for k=0,math.ceil(dst/.01)-1 do
+    local elapsed=k*.01
+    local t=n.start_sec+M.sourceTime(elapsed,src,dst)
+    while n.frames[j+1] and (n.frames[j].project_sec+n.frames[j+1].project_sec)/2<=t do j=j+1 end
+    local f=n.frames[j]
+    local function send(key,v)
+      if v and last[key]~=v then emit(p.s+elapsed,key,v); last[key]=v end
+    end
+    if f then
+      send(1,f.render_cc1); send(11,f.render_cc11)
+      if n.selected_cc and n.selected_cc>0 then send(n.selected_cc,f.render_selected_cc) end
+    end
+    local pitch=f and f.centered_cents
+    if p.bendMode=='Raw' then
+      pitch=f and f.accepted_midi and 100*(f.accepted_midi-n.midi_pitch)
+    end
+    if p.bendMode~='Off' and pitch and math.abs(pitch)<=350 then
+      local fitted=M.vibrato(n,f.project_sec)
+      local replacement=0
+      if n.vibrato_start_sec and t>=n.vibrato_start_sec and t<=n.vibrato_end_sec then
+        -- Anchor phase at entry to the stretched fitted region.
+        local phase=2*math.pi*n.vibrato_hz*(n.vibrato_start_sec+elapsed-entry-n.vibrato_origin_sec)
+        replacement=(n.vibrato_cos_cents*math.cos(phase)+n.vibrato_sin_cents*math.sin(phase))*(edit.vibrato or 1)
+      end
+      local cents=(pitch-fitted+replacement)*(edit.bend or 1)
+      send('bend',clamp(math.floor(8192+8192*cents/200+.5),0,16383))
+    elseif k==0 and p.bendMode~='Off' then send('bend',8192) end
+  end
+end
+return M

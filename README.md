@@ -14,3 +14,16 @@ Note scores range from 0 to 1 and can coexist. Legato uses boundary voicing and 
 Janer and Maestre studied phonetic cues at sung note transitions and found that mappings can depend on the performer and instrument. Vocal Expression exposes acoustic evidence for later interpretation. [Phonetic-Based Mappings in Voice-Driven Sound Synthesis](https://mtg.upf.edu/files/publications/e5dbb0-SIGMAP07_jjaner_emaestre.pdf)
 
 Run `texlua VE_selftest.lua`, `texlua VE_settings_selftest.lua` and `texlua VE_acoustics_selftest.lua` from the repository root for the DSP, settings and acoustic regression suites.
+
+## Compose from saved analysis
+
+Open **Compose** in the inspector, or register `VE_Composer.lua` as a separate REAPER action. Keep the matching frame and note CSVs together. The pair is the reusable analysis cache. Per-note edits and composition options are stored in the current REAPER project, keyed by report path. Save the project to keep them. Moving a report changes its edit key.
+
+- Select a note to adjust transposition, velocity, pitch movement, vibrato depth and articulation override. The entry and ending readouts compare the median pitch at each edge with the middle of the note after removing its fitted vibrato.
+- New analyses retain the phase, amplitude and fitted span of the existing vibrato estimate. This lets the composer scale vibrato separately from the remaining pitch gesture. Older reports still load. Rerun analysis to enable independent vibrato editing on eligible notes.
+- Render after a tempo-map edit to place notes at the original project quarter-note positions under the current tempo. Short attack/release regions retain their physical duration, and fitted vibrato retains its frequency through a stretched sustain. CC curves come from the report. The composer defaults to centered bend, baseline velocity and zero extra gate. Raw and Off are available. Match the receiving patch to a two-semitone bend range.
+- Select an instrument track before rendering to route the new MIDI track to it. With no track selected, the composer creates an unrouted take. Extra gate adds an explicit resonance duration in seconds. Overlapping gates get independent MIDI channels. This requires a receiver that applies controllers and bends per channel. Release audio after MIDI note-off remains under control of the receiving instrument.
+- For a keyswitch library, select a destination and choose each articulation and its MIDI switch note. Use **Track mapping** for a project-specific patch or **Library A–D** for reusable mappings across projects. All switches start disabled. **Auto** chooses the highest score above 0.55, with sustain as fallback. Configure sustain for patches that latch switches. Switches target the note's channel with up to 12 ms lead time; a note at project zero has no pre-roll. Confirm the library accepts this timing and channel layout.
+- Renders create a new MIDI take in one undo step. Frame reports and source items retain the original performance. Cached controls reflect the settings used when the report was generated.
+
+Run `texlua VE_composition_selftest.lua` for cache loading, vibrato rate under tempo changes, channel allocation, transposition, and the mocked graphical render path.
