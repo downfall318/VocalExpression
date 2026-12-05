@@ -41,6 +41,7 @@ local function nearest(t) local a,b=1,#F; while a<b do local m=math.floor((a+b)/
 local function zoom(factor,anchor)
   local old=span; span=clamp(span*factor,math.min(.15,hi-lo),hi-lo); start=clamp(start+anchor*(old-span),lo,hi-span)
 end
+local composerRequested=false
 local buttons={}; local mouseprev=false; local drag=nil
 local function button(x,y,w,label,fn)
   rect(x,y,w,25,{.19,.24,.30}); text(x+8,y+4,label); buttons[#buttons+1]={x=x,y=y,w=w,h=25,fn=fn}
@@ -49,13 +50,14 @@ local acousticView=false
 local showraw=true; local autofit=false
 local function draw()
   local W,H=gfx.w,gfx.h; rect(0,0,W,H,{.075,.09,.115}); gfx.setfont(1,'Arial',14)
-  buttons={}; if W<650 or H<530 then text(12,12,'Resize the inspector to at least 650 x 530.'); return end
+  buttons={}; if W<710 or H<530 then text(12,12,'Resize the inspector to at least 710 x 530.'); return end
   buttons={}; button(10,8,70,'Open...',choose); button(86,8,52,'Fit',function() start=lo; span=hi-lo end); button(144,8,38,'+',function() zoom(.5,.5) end); button(188,8,38,'-',function() zoom(2,.5) end)
   button(232,8,104,showraw and 'Raw pitch: on' or 'Raw pitch: off',function() showraw=not showraw end)
   button(342,8,112,autofit and 'Pitch: local' or 'Pitch: global',function() autofit=not autofit end)
   if F[1].low_power then
     button(460,8,150,acousticView and 'Show expression' or 'Show acoustics',function() acousticView=not acousticView end)
   else acousticView=false end
+  button(615,8,82,'Compose',function() composerRequested=true end)
   text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect frame   Esc: close',colors.muted)
   local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
   for i,w in ipairs(weights) do local h=available*w; panels[i]={y=y,h=h-4}; y=y+h end
@@ -135,6 +137,13 @@ gfx.init('Vocal Expression Inspector v0.4',1020,680)
 local function loop()
   local ch=gfx.getchar(); if ch<0 or ch==27 then gfx.quit(); return end
   local ok,err=xpcall(draw,debug.traceback); if not ok then gfx.quit(); R.MB(err,'VE Inspector',0); return end
+  if composerRequested then
+    gfx.quit()
+    local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
+    local launch=assert(loadfile(dir..'VE_Composer.lua'))
+    launch(path)
+    return
+  end
   gfx.update(); R.defer(loop)
 end
 loop()

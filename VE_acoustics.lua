@@ -67,6 +67,9 @@ end
 -- Timestamped flags are produced before associating events with corrected notes.
 function A.events(frames, gate, sensitivity, hop)
   local active, previous, last = false,nil,-math.huge
+  local slowLevel, slowHigh, slowConsonant
+  local blend=1-math.exp(-hop/.05)
+  local consonantLatched=false
   local lastOffset
   local threshold=1.35-.7*sensitivity
   for _,f in ipairs(frames) do
@@ -74,9 +77,20 @@ function A.events(frames, gate, sensitivity, hop)
     local db=10*math.log(math.max(1e-12,power),10)
     local bright=f.high_power/math.max(1e-12,power)
     local audible=db>=gate
+    f.onset,f.offset,f.reAttack=false,false,false
+    local highDb=10*math.log(math.max(1e-12,f.high_power),10)
     local rise=previous and db-previous or 0
     f.consonant=audible and unit(bright*2)*unit((f.centroid or 0)/3500)*unit((25-(f.hnr or 0))/20) or 0
     local novelty=f.flux/math.max(.00001,math.sqrt(power))
+    slowLevel=slowLevel or db
+    slowHigh=slowHigh or highDb
+    slowConsonant=slowConsonant or f.consonant
+    -- A bright tail can sustain novelty for seconds. Require a new rise against
+    -- recent energy or a newly emerging consonant with increasing high-band power.
+    local levelAttack=rise>2*threshold and db-slowLevel>3*threshold
+    local consonantAttack=f.consonant-slowConsonant>.28*threshold and
+                         highDb-slowHigh>5*threshold and db>=slowLevel-1
+    if f.consonant<.25*threshold then consonantLatched=false end
     if active and db<gate-3 then
       f.offset=true
       lastOffset=f.t
@@ -86,13 +100,19 @@ function A.events(frames, gate, sensitivity, hop)
         f.reAttack=lastOffset and f.t-lastOffset<=.08 or false
         f.onset=true
       elseif f.t-last>=math.max(.045,3*hop) and novelty>threshold and
-             (rise>2*threshold or f.consonant>.55*threshold) then
+             not consonantLatched and (levelAttack or consonantAttack) then
         f.reAttack=true
         f.onset=true
       end
-      if f.onset then last=f.t end
+      if f.onset then
+        last=f.t
+        consonantLatched=f.consonant>.5*threshold
+      end
       active=true
     end
+    slowLevel=slowLevel+blend*(db-slowLevel)
+    slowHigh=slowHigh+blend*(highDb-slowHigh)
+    slowConsonant=slowConsonant+blend*(f.consonant-slowConsonant)
     previous=db
   end
 end

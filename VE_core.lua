@@ -103,7 +103,7 @@ function M.vibrato(fs,hop)
       if det>1e-9 then
         local a=(yc*ss-ys*cs)/det; local b=(ys*cc-yc*cs)/det
         local score=clamp((a*yc+b*ys)/energy,0,1)
-        if not winner or score>winner.score then winner={rate=rate,depth=math.sqrt(a*a+b*b),score=score,span=n*hop} end
+        if not winner or score>winner.score then winner={rate=rate,depth=math.sqrt(a*a+b*b),score=score,span=n*hop,cos_coeff=a,sin_coeff=b,origin=mt,first=best[1].t,last=best[n].t} end
       end
     end
   end
