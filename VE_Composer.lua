@@ -7,7 +7,7 @@ local M=dofile(dir..'VE_composition.lua')
 local initial=...
 local project=R.EnumProjects(-1,'')
 local path,notes,index,edits,tail
-local bendMode,profileSlot
+local bendMode,profileSlot,responses
 local slots={'Track mapping','Library A','Library B','Library C','Library D'}
 local section='VocalExpressionComposer'
 local labels={'auto','sustain',table.unpack(M.labels)}
@@ -30,6 +30,8 @@ local function load(p)
   profileSlot=get('profileSlot')
   if profileSlot=='' then profileSlot=slots[1] end
   tail=math.max(0,math.min(2,tonumber(get('tail')) or 0))
+  responses={}
+  for _,key in ipairs({'velocity',1,11,7}) do responses[key]=M.decodeCurve(get('response/'..key)) end
   for i=1,#notes do
     local v,b,a,p,vel=get(i):match('^([%d%.]+),([%d%.]+),(%a+),([%-]?%d+),(%d+)$')
     notes[i].headCents,notes[i].tailCents=M.gesture(notes[i])
@@ -37,9 +39,7 @@ local function load(p)
     edits[i].curves={}
     for _,cc in ipairs({1,11,7}) do
       local stored=get(i..'/cc'..cc)
-      local points={}
-      for v in stored:gmatch('%d+') do points[#points+1]=math.min(127,tonumber(v)) end
-      if #points==5 then edits[i].curves[cc]=points end
+      edits[i].curves[cc]=M.decodeCurve(stored)
     end
   end
 end
@@ -97,6 +97,7 @@ local function render()
   end)
   local start,finish=plan[1].setup,plan[1].finish
   for _,p in ipairs(plan) do
+    p.responses=responses
     p.bendMode=bendMode
     finish=math.max(finish,p.finish)
     local key=p.key
@@ -133,7 +134,7 @@ local function render()
       end)
       restore[p.ch]={}
       for cc in pairs(p.edit.curves) do restore[p.ch][cc]=({[1]=0,[11]=127,[7]=100})[cc] end
-      note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,p.edit.velocity)
+      note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,M.response(responses.velocity,p.edit.velocity,1))
     end
     R.MIDI_Sort(take)
     R.UpdateItemInProject(item)
@@ -149,6 +150,7 @@ local function open()
   local pageSize=8
   local tab='Note'
   local cc,drag=11,nil
+  local globalKey='velocity'
   local laneNames={[1]='CC1 Dynamics',[11]='CC11 Expression',[7]='CC7 Volume'}
   local bg={.065,.085,.10}
   local surface={.105,.14,.16}
@@ -208,7 +210,7 @@ local function open()
       local width=math.max(1,X(n.end_sec)-x)
       box(x,yy+1,math.max(1,width-1),math.max(1,rh-2),i==index and mint or {.31,.52,.57})
       if width>35 and rh>=15 then text(x+4,yy+(rh-14)/2,pitchName(p),i==index and bg or ink,13) end
-      target(x,yy,width,rh,function() index=i; if tab~='Curves' then tab='Note' end end)
+      target(x,yy,width,rh,function() index=i; if tab~='Curves' and tab~='Global' then tab='Note' end end)
     end
   end
   local function draw()
@@ -230,6 +232,7 @@ local function open()
     button(16,y,124,'Note editor',function() tab='Note' end,tab=='Note')
     button(146,y,175,'Instrument setup',function() tab='Instrument' end,tab=='Instrument')
     button(327,y,108,'Curves',function() tab='Curves' end,tab=='Curves')
+    button(441,y,145,'Global curves',function() tab='Global' end,tab=='Global')
     box(16,y+36,w-32,126,surface)
     if tab=='Note' then
       text(26,y+42,string.format('%s    |    Note %d of %d    |    %.2f to %.2f s',pitchName(n.midi_pitch+e.transpose),index,#notes,n.start_sec,n.end_sec),ink,17)
@@ -256,11 +259,18 @@ local function open()
       button(26,y+126,205,'Articulation: '..(e.art=='auto' and ('Auto / '..(M.articulation(n) or 'sustain')) or e.art),function() e.art=menu(labels,e.art) or e.art; save() end)
       local function edge(v) return v and string.format('%+.0fc',v) or '--' end
       text(244,y+133,'Entry '..edge(n.headCents)..'    Ending '..edge(n.tailCents)..(n.vibrato_hz and string.format('    Vibrato %.1f Hz',n.vibrato_hz) or ''),soft)
-    elseif tab=='Curves' then
-      local x,gy,gw,gh=58,y+88,w-91,62
-      local function persist() local c=e.curves[cc]; set(index..'/cc'..cc,c and table.concat(c,',') or '') end
+    elseif tab=='Curves' or tab=='Global' then
+      local x,gy,gw,gh=58,y+84,w-91,62
+      local global=tab=='Global'
+      local key=global and globalKey or cc
+      local bank=global and responses or e.curves
+      local minimum=key=='velocity' and 1 or 0
+      local function persist()
+        set(global and ('response/'..key) or (index..'/cc'..key),M.encodeCurve(bank[key]))
+      end
       local dst=R.TimeMap2_QNToTime(project,n.end_qn)-R.TimeMap2_QNToTime(project,n.start_qn)
       local function sample(u)
+        if global then return math.floor(minimum+(127-minimum)*u+.5) end
         local t=n.start_sec+M.sourceTime(dst*u,n.end_sec-n.start_sec,dst)
         local a,b=1,#n.frames
         while a<b do local m=(a+b)//2
@@ -268,43 +278,71 @@ local function open()
         end
         return M.controller(n,n.frames[a],cc,nil,u)
       end
-      button(26,y+44,162,laneNames[cc],function()
-        local v=menu({laneNames[1],laneNames[11],laneNames[7]},laneNames[cc])
-        for k,name in pairs(laneNames) do if name==v then cc=k end end
+      button(26,y+44,162,laneNames[key] or 'Note velocity',function()
+        local choices={laneNames[1],laneNames[11],laneNames[7]}
+        if global then table.insert(choices,1,'Note velocity') end
+        local name=menu(choices,laneNames[key] or 'Note velocity')
+        if name=='Note velocity' then globalKey='velocity' end
+        for k,v in pairs(laneNames) do
+          if v==name then if global then globalKey=k else cc=k end end
+        end
       end)
       button(194,y+44,128,'Shape...',function()
-        local shape=menu({'Swell','Accent','Fade out'})
-        if shape then e.curves[cc]=({Swell={16,42,78,106,124},Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}})[shape]; persist() end
+        local shapes=global and {Lift={minimum,56,88,110,127},Compress={32,48,64,80,96}} or
+          {Swell={16,42,78,106,124},Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}}
+        local shape=menu(global and {'Lift','Compress'} or {'Swell','Accent','Fade out'})
+        if shape then bank[key]=M.points(shapes[shape]); persist() end
       end)
-      button(328,y+44,96,'Restore',function() e.curves[cc]=nil; persist() end)
-      text(435,y+51,e.curves[cc] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC',soft,13)
-      box(x,gy,gw,gh,bg); text(23,gy,'127',soft,12); text(35,gy+gh-13,'0',soft,12)
-      local points=e.curves[cc]
-
+      button(328,y+44,96,global and 'Identity' or 'Restore',function() bank[key]=nil; persist() end)
+      local status=bank[key] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC'
+      if global then
+        local u=math.max(0,math.min(1,(gfx.mouse_x-x)/gw))
+        local input=math.floor(minimum+u*(127-minimum)+.5)
+        status=string.format('In %d / Out %d',input,M.response(bank[key],input,minimum))
+      end
+      text(435,y+51,status,soft,13)
+      box(x,gy,gw,gh,bg); text(23,gy,'127',soft,12); text(35,gy+gh-13,tostring(minimum),soft,12)
+      local points=bank[key]
+      local function Y(v) return gy+gh*(1-(v-minimum)/(127-minimum)) end
       local function trace(edited,color)
         local last
         gfx.set(table.unpack(color))
         for i=0,100 do
           local u=i/100
           local v=edited and M.curveValue(edited,u) or sample(u)
-          if v and last then gfx.line(x+gw*(i-1)/100,gy+gh*(1-last/127),x+gw*u,gy+gh*(1-v/127),1) end
+          if v and last then gfx.line(x+gw*(i-1)/100,Y(last),x+gw*u,Y(v),1) end
           last=v
         end
       end
+      text(x,gy+gh+1,global and tostring(minimum) or 'Start',soft,11)
+      text(x+gw-22,gy+gh+1,global and '127' or 'End',soft,11)
       trace(nil,points and soft or mint)
       if points then
         trace(points,mint)
-        for i,v in ipairs(points) do box(x+gw*(i-1)/4-3,gy+gh*(1-v/127)-3,6,6,mint) end
+        for _,p in ipairs(points) do box(x+gw*p.x/10000-3,Y(p.y)-3,6,6,mint) end
       end
       target(x,gy,gw,gh,function()
-        if not e.curves[cc] then
-          local pts={}
-          for j=0,4 do pts[j+1]=sample(j/4) or 100 end
-          e.curves[cc]=pts
+        if not bank[key] then
+          if global then bank[key]=M.points({minimum,127})
+          else
+            local values={}
+            for j=0,4 do values[j+1]=sample(j/4) or 100 end
+            bank[key]=M.points(values)
+          end
         end
-        local anchor=math.min(5,math.max(1,math.floor((gfx.mouse_x-x)/gw*4+.5)+1))
+        local pts=bank[key]
+        local function pos() return math.max(0,math.min(10000,math.floor(10000*(gfx.mouse_x-x)/gw+.5))) end
+        local at=pos()
+        local i=1
+        while i<#pts and pts[i+1].x<=at do i=i+1 end
+        if pts[i+1] and pts[i+1].x-at<at-pts[i].x then i=i+1 end
+        if math.abs(pts[i].x-at)*gw/10000>5 then
+          if pts[i].x<at then i=i+1 end
+          table.insert(pts,i,{x=at,y=minimum})
+        end
         drag=function(finish)
-          e.curves[cc][anchor]=math.max(0,math.min(127,math.floor((1-(gfx.mouse_y-gy)/gh)*127+.5)))
+          if i>1 and i<#pts then pts[i].x=math.max(pts[i-1].x+1,math.min(pts[i+1].x-1,pos())) end
+          pts[i].y=math.max(minimum,math.min(127,math.floor(minimum+(1-(gfx.mouse_y-gy)/gh)*(127-minimum)+.5)))
           if finish then persist() end
         end
         drag(false)
@@ -338,7 +376,7 @@ local function open()
         text(26,y+103,'Keyswitch mapping',soft,13)
       else text(26,y+122,'Select an instrument track in REAPER to configure keyswitches.',soft) end
     end
-    text(16,h-42,tab=='Curves' and 'Drag a curve point, then render to hear the edit.' or tab=='Note' and 'Click a note to edit its expression.' or 'Use +/-2 semitone bends and per-channel expression.',soft,14)
+    text(16,h-42,tab=='Global' and 'All notes: click to add a point, drag to reshape.' or tab=='Curves' and 'Note time: click to add a point, drag to reshape.' or tab=='Note' and 'Click a note to edit its expression.' or 'Use +/-2 semitone bends and per-channel expression.',soft,14)
     button(w-199,h-49,183,'Render new MIDI take',render,true)
   end
   gfx.init('Vocal Expression Composer',840,590)

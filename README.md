@@ -31,6 +31,10 @@ Run `texlua VE_composition_selftest.lua` for cache loading, vibrato rate under t
 
 ### Expression curves
 
-Select a note in the Composer, open **Curves**, and switch between CC1, CC11 and CC7. The graph shows the recorded controller values when available. Choose **Shape → Swell**, **Accent**, or **Fade out**, or click the graph and drag vertically to set the nearest of five control points. The bright curve is the edited output and the muted trace is the original. **Restore** removes just this note's override for the selected lane. Render a new take to hear edits.
+Select a note in the Composer, open **Curves**, and switch between CC1, CC11 and CC7. The graph shows the recorded controller values when available. Choose **Shape → Swell**, **Accent**, or **Fade out**, or click an empty horizontal position to insert a point. Drag a point to adjust its time and value. Endpoints stay at the start and end of the note. The bright curve is the edited output and the muted trace is the original. **Restore** removes just this note's override for the selected lane. Render a new take to hear edits.
 
 CC1 behavior depends on the instrument mapping. CC11 controls expression and CC7 controls channel volume when the patch supports them. A simple listening test is to select a long note, apply **CC11 → Swell**, and solo the newly rendered performance. If the MIDI editor shows the ramp but the patch sounds steady, verify the patch's controller assignment. CC7 is MIDI channel volume, independent from REAPER's audio track fader. Articulation choices drive mapped keyswitches; they do not automatically apply these shapes.
+
+**Global curves** apply one input-to-output MIDI response across the loaded phrase. Choose note velocity, CC1, CC11 or CC7. The horizontal axis is the incoming value and the vertical axis is the rendered value. For example, place a velocity point at input 64 and output 90 to lift medium-strength attacks. Hover to read the input and output. **Identity** restores the original response. Velocity uses 1–127 and controllers use 0–127.
+
+Per-note time curves feed the global controller response. A lane with no source data or note override emits no new stream. The project remembers each report's global mappings and individual point positions. Earlier five-point edits load at their original time positions (0%, 25%, 50%, 75%, 100% of the note).
