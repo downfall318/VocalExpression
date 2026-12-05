@@ -27,9 +27,6 @@ local function run(config)
   end
   check(audio and midi,'Select one audio item and one MIDI item.')
   local tr=R.GetMediaItemTrack(audio)
-  check(R.CountTrackMediaItems(tr)==1,'Put the original vocal on a dedicated track containing only this one item.')
-  check(R.GetMediaItemTrack(midi)~=tr,'Audio and MIDI must be on different tracks.')
-  check(R.GetTrackNumSends(tr,-1)==0 and R.GetMediaTrackInfo_Value(tr,'I_FOLDERDEPTH')<=0,'Reference track must not receive audio or contain child tracks.')
   check(R.GetMediaItemInfo_Value(audio,'B_MUTE')==0 and R.GetMediaTrackInfo_Value(tr,'B_MUTE')==0,'Unmute the original vocal and its track for analysis.')
   check(math.abs(R.GetMediaItemTakeInfo_Value(at,'D_PLAYRATE')-1)<1e-6 and R.GetTakeNumStretchMarkers(at)==0 and math.abs(R.GetMediaItemTakeInfo_Value(at,'D_PITCH'))<1e-6,'Analyze the original vocal at 1x speed, zero pitch shift, and without stretch markers.')
   check(R.GetMediaItemInfo_Value(audio,'B_LOOPSRC')==0 or R.GetMediaItemTakeInfo_Value(at,'D_STARTOFFS')+len(audio)<=R.GetMediaSourceLength(R.GetMediaItemTake_Source(at))+0.001,'Looped audio is not supported.')
@@ -47,7 +44,7 @@ local function run(config)
       local st,en=R.MIDI_GetProjTimeFromPPQPos(mt,s),R.MIDI_GetProjTimeFromPPQPos(mt,e)
       if en>m0 and st<m1 then
         check(st>=m0-0.001 and en<=m1+0.001,'Trim/glue the MIDI item to complete notes before analysis.')
-        notes[#notes+1]={s=st,e=en,ch=ch,pitch=p,vel=v}
+        notes[#notes+1]={start_ppq=s,end_ppq=e,s=st,e=en,ch=ch,pitch=p,vel=v}
       end
     end
   end
@@ -59,10 +56,10 @@ local function run(config)
     if i>1 then check(n.s>=notes[i-1].e-1e-7,'Overlapping MIDI notes are unsupported in this monophonic prototype. Resolve overlaps in a copy of the MIDI first.') end
   end
   if not config then
-    local project=R.EnumProjects(-1,''); local state=R.GetProjectStateChangeCount(project)
+    local project=R.EnumProjects(-1,'')
     settings.open(R,gfx,profiles,string.format('%d notes  |  %.2f seconds  |  Original vocal + baseline MIDI',#notes,a1-a0),function(cfg)
       local ok,err=xpcall(function()
-        check(R.EnumProjects(-1,'')==project and R.GetProjectStateChangeCount(project)==state,'Project changed while settings were open. Select the original items and run again.')
+        check(R.EnumProjects(-1,'')==project,'Switched project tabs while settings were open.')
         check(R.CountSelectedMediaItems(0)==2,'Selection changed; run again.')
         local x,y=R.GetSelectedMediaItem(0,0),R.GetSelectedMediaItem(0,1)
         check((x==audio and y==midi) or (x==midi and y==audio),'Selection changed; run again.')
@@ -80,9 +77,9 @@ local function run(config)
   check(release~='ring' or (cc==0 and mode=='off' and env~='dual'),'Ring requires CC off and pitch bend off.')
   local _,midi_snapshot=R.MIDI_GetAllEvts(mt,'')
   local project=R.EnumProjects(-1,'')
-  acc=R.CreateTrackAudioAccessor(tr); check(acc,'Could not create audio accessor.')
+  acc=R.CreateTakeAudioAccessor(at); check(acc,'Could not create audio accessor.')
   local aa0,aa1=R.GetAudioAccessorStartTime(acc),R.GetAudioAccessorEndTime(acc)
-  check(aa0<=a0+0.01 and aa1>=a1-0.01,'Audio accessor does not cover the selected recording.')
+  check(aa1-aa0>=a1-a0-0.01,'Audio accessor does not cover the selected recording.')
   local sr,hop,win=24000,0.01,1440
   local src=R.GetMediaItemTake_Source(at); local channels=R.GetMediaSourceNumChannels(src)
   check(channels==1 or channels==2,'Use a mono or stereo vocal recording.')
@@ -93,25 +90,38 @@ local function run(config)
     local x={}; for j=1,win do x[j]=0 end
     if last>first then
       buf.clear(); local count=last-first
-      local ret=R.GetAudioAccessorSamples(acc,sr,channels,start+first/sr,count,buf)
+      local ret=R.GetAudioAccessorSamples(acc,sr,channels,aa0+(start-a0)+first/sr,count,buf)
       check(ret>=0,'Audio read failed.')
       if ret==1 then for j=0,count-1 do local sum=0; for c=1,channels do sum=sum+buf[j*channels+c] end; x[first+j+1]=sum/channels end end
     end
     local f=D.frame(x,sr,60,1100); f.t=t; measure(x,f); return f
   end
+  local function tempo_signature()
+    local parts={R.TimeMap2_timeToQN(project,a0),R.TimeMap2_timeToQN(project,a1)}
+    for i=0,R.CountTempoTimeSigMarkers(project)-1 do
+      local _,time,_,_,bpm,num,den,linear=R.GetTempoTimeSigMarker(project,i)
+      parts[#parts+1]=table.concat({time,bpm,num,den,linear and 1 or 0},',')
+    end
+    return table.concat(parts,'|')
+  end
+  local tempo=tempo_signature()
   local function unchanged()
     check(R.EnumProjects(-1,'')==project,'Project changed during analysis.')
     check(R.ValidatePtr2(project,audio,'MediaItem*') and R.ValidatePtr2(project,midi,'MediaItem*') and R.ValidatePtr2(project,at,'MediaItem_Take*') and R.ValidatePtr2(project,mt,'MediaItem_Take*'),'Input items were removed during analysis.')
     check(pos(audio)==a0 and pos(audio)+len(audio)==a1 and pos(midi)==m0 and pos(midi)+len(midi)==m1,'Input item positions changed during analysis.')
+    check(R.GetActiveTake(audio)==at and R.GetActiveTake(midi)==mt,'The active vocal or MIDI take changed. Run analysis again.')
     check(not R.AudioAccessorStateChanged(acc),'Audio changed during analysis. Run again.')
     local _,now=R.MIDI_GetAllEvts(mt,''); check(now==midi_snapshot,'MIDI changed during analysis. Run again.')
-    -- Project-state snapshot also guards the tempo map.
+    check(tempo_signature()==tempo,'The tempo map changed. Run analysis again.')
+    for _,n in ipairs(notes) do
+      check(math.abs(R.MIDI_GetProjTimeFromPPQPos(mt,n.start_ppq)-n.s)<1e-7 and
+            math.abs(R.MIDI_GetProjTimeFromPPQPos(mt,n.end_ppq)-n.e)<1e-7,
+            'MIDI take timing changed. Run analysis again.')
+    end
   end
-  -- Verify note time mapping using a project-state snapshot; changes to other project objects also cancel for safety.
   local state=R.GetProjectStateChangeCount(project)
   local function finish()
-    unchanged(); check(R.GetProjectStateChangeCount(project)==state,'Project edited during analysis; run again.')
-    cleanup()
+    unchanged()
     local ref,gate=D.prepare(frames,notes)
     local voiced=0; for _,f in ipairs(frames) do if f.voiced then voiced=voiced+1 end end
     check(voiced>0,'No reliable voiced pitch found. Check the original vocal, solo/mute state and signal level.')
@@ -143,8 +153,9 @@ local function run(config)
     end)
     R.SetExtState('VocalExpression','last_frames',framepath,true)
     local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir),'Vocal Expression',4)
-    if ans~=6 then return end
-    check(R.GetProjectStateChangeCount(project)==state,'Project changed before rendering.')
+    if ans~=6 then cleanup(); return end
+    unchanged()
+    cleanup()
     R.Undo_BeginBlock2(project); undo_open=true
     local idx=R.CountTracks(project); R.InsertTrackAtIndex(idx,true); output_track=R.GetTrack(project,idx); check(output_track,'Could not create output track.')
     R.GetSetMediaTrackInfo_String(output_track,'P_NAME','VE | '..name..' | expressive MIDI',true)
@@ -189,7 +200,9 @@ local function run(config)
   end
   local function step()
     local success,err=xpcall(function()
-      check(R.EnumProjects(-1,'')==project and R.GetProjectStateChangeCount(project)==state,'Project changed during analysis; run again.')
+      check(R.EnumProjects(-1,'')==project,'Switched project tabs during analysis.')
+      local current=R.GetProjectStateChangeCount(project)
+      if current~=state then unchanged(); state=current end
       check(R.GetPlayState()==0,'Playback started; analysis canceled.')
       local deadline=R.time_precise()+0.035
       repeat
