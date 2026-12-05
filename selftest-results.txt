@@ -1,0 +1,23 @@
+All Lua files compile.
+Pitch 65.4 Hz -> 65.400 Hz; error 0.01 cents
+Pitch 110.0 Hz -> 110.005 Hz; error 0.07 cents
+Pitch 220.0 Hz -> 220.013 Hz; error 0.10 cents
+Pitch 440.0 Hz -> 440.274 Hz; error 1.08 cents
+Pitch 880.0 Hz -> 880.788 Hz; error 1.55 cents
+Pitch 1046.5 Hz -> 1048.530 Hz; error 3.36 cents
+Amplitude doubling: +6.02 dB
+Silence: no F0
+White noise: no F0
+Vibrato 5.5 Hz / 35 cents: 5.50 Hz / 32.0 cents, fit 0.995
+Dynamic mapping endpoints: passed
+Note association and connected boundary: passed
+Guided tracker: recovers octave alias and retains modulation
+Guided tracker: rejects unsupported remote candidate, retains raw pitch
+Guided tracker: preserves evidence-backed two-semitone glide
+All DSP self-tests passed.
+Multiscale dynamics: slow envelope suppresses rapid modulation
+Dynamics segments: no smoothing across long silence
+CC mapping: legacy parity, dual independence and neutral, disabled controller
+All v0.3 dynamics self-tests passed.
+Release policies: natural parity, sustained tail inference, recovery rejection, ring overlap / same-pitch cap passed
+Settings: round-trip, validation, ring/dual compatibility, mocked selection, persistence, reset and cancel passed.

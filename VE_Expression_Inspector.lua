@@ -1,0 +1,105 @@
+-- @description Vocal Expression: Expression inspector (v0.3)
+-- @version 0.3
+-- Stock REAPER gfx. Read-only; works with v0.1-v0.3 native reports.
+local R=reaper
+local function split(s)
+  local a={}; for v in (s..','):gmatch('(.-),') do a[#a+1]=v end; return a
+end
+local function loadcsv(path)
+  local f=assert(io.open(path,'r')); local h=split(assert(f:read('*l')):gsub('\r$','')); local rows={}
+  for line in f:lines() do
+    local vals=split(line:gsub('\r$','')); local row={}
+    for i,k in ipairs(h) do local v=vals[i]; if v and v~='' then row[k]=tonumber(v) or v end end
+    rows[#rows+1]=row
+  end
+  f:close(); return rows
+end
+local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
+local F,N,path,lo,hi,start,span,pmin,pmax,selected
+local function load(p)
+  local f=loadcsv(p); assert(#f>1 and f[1].project_sec and f[1].dbfs,'Choose a native VE *_frames.csv report.')
+  local n=loadcsv(p:gsub('_frames%.csv$','_notes.csv')); assert(#n>0 and n[1].midi_pitch,'Matching note report missing or invalid.')
+  local min,max=127,0
+  for _,a in ipairs(n) do min=math.min(min,a.midi_pitch); max=math.max(max,a.midi_pitch) end
+  F,N,path=f,n,p; lo,hi=f[1].project_sec,f[#f].project_sec; start=lo; span=math.max(.01,hi-lo); pmin,pmax=min-3,max+3; selected=nil
+end
+local function choose()
+  local ok,p=R.GetUserFileNameForRead(path or R.GetResourcePath()..'/VocalExpressionReports/','Open VE frame report','.csv')
+  if ok then local good,err=pcall(load,p); if not good then R.MB(tostring(err),'VE Inspector',0) end end
+end
+local recent=R.GetExtState('VocalExpression','last_frames')
+if recent~='' then pcall(load,recent) end
+if not F then choose() end
+if not F then return end
+local colors={text={.88,.91,.94},muted={.59,.65,.72},grid={.22,.26,.31},raw={.94,.60,.25},guided={.32,.87,.70},macro={.40,.70,1},fast={.34,.88,.65},micro={.77,.56,1},cc1={.40,.70,1},cc11={.77,.56,1},white={.90,.92,.94}}
+local function col(c,a) gfx.set(c[1],c[2],c[3],a or 1) end
+local function text(x,y,s,c) col(c or colors.text); gfx.x=x; gfx.y=y; gfx.drawstr(tostring(s)) end
+local function line(x,y,x2,y2,c,a) col(c,a); gfx.line(x,y,x2,y2,1) end
+local function rect(x,y,w,h,c,a) col(c,a); gfx.rect(x,y,w,h,1) end
+local function fmt(v,pattern) return type(v)=='number' and string.format(pattern or '%.2f',v) or '--' end
+local function nearest(t) local a,b=1,#F; while a<b do local m=math.floor((a+b)/2); if F[m].project_sec<t then a=m+1 else b=m end end; if a>1 and math.abs(F[a-1].project_sec-t)<math.abs(F[a].project_sec-t) then a=a-1 end; return a end
+local function zoom(factor,anchor)
+  local old=span; span=clamp(span*factor,math.min(.15,hi-lo),hi-lo); start=clamp(start+anchor*(old-span),lo,hi-span)
+end
+local buttons={}; local mouseprev=false; local drag=nil
+local function button(x,y,w,label,fn)
+  rect(x,y,w,25,{.19,.24,.30}); text(x+8,y+4,label); buttons[#buttons+1]={x=x,y=y,w=w,h=25,fn=fn}
+end
+local showraw=true; local autofit=false
+local function draw()
+  local W,H=gfx.w,gfx.h; rect(0,0,W,H,{.075,.09,.115}); gfx.setfont(1,'Arial',14)
+  buttons={}; if W<650 or H<530 then text(12,12,'Resize the inspector to at least 650 x 530.'); return end
+  buttons={}; button(10,8,70,'Open...',choose); button(86,8,52,'Fit',function() start=lo; span=hi-lo end); button(144,8,38,'+',function() zoom(.5,.5) end); button(188,8,38,'-',function() zoom(2,.5) end)
+  button(232,8,104,showraw and 'Raw pitch: on' or 'Raw pitch: off',function() showraw=not showraw end)
+  button(342,8,112,autofit and 'Pitch: local' or 'Pitch: global',function() autofit=not autofit end)
+  text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect frame   Esc: close',colors.muted)
+  local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
+  for i,w in ipairs(weights) do local h=available*w; panels[i]={y=y,h=h-4}; y=y+h end
+  local function X(t) return x0+(t-start)/span*(x1-x0) end
+  local function Y(p,v,a,b) return p.y+p.h-5-clamp((v-a)/(b-a),0,1)*(p.h-10) end
+  local a,b=math.max(1,nearest(start)-1),math.min(#F,nearest(start+span)+1)
+  local function trace(p,k,min,max,c)
+    local prevx,prevy
+    for i=a,b do local f=F[i]; local v=f[k]; local x=X(f.project_sec)
+      if type(v)=='number' and x>=x0 and x<=x1 then local yy=Y(p,v,min,max); if prevx then line(prevx,prevy,x,yy,c) else rect(x,yy,1,1,c) end; prevx,prevy=x,yy
+      else prevx,prevy=nil,nil end
+    end
+  end
+  for i,p in ipairs(panels) do rect(x0,p.y,x1-x0,p.h,{.115,.14,.175}); text(8,p.y+2,({'Peak env.','Pitch (MIDI)','Dynamics dB','Micro / trans.','CC preview','Confidence'})[i],colors.muted) end
+  for j=0,8 do local t=start+span*j/8; local x=X(t); line(x,top,x,bottom,colors.grid); if j<8 then text(x+2,bottom+2,fmt(t,'%.2fs'),colors.muted) end end
+  local peakmax=.001; for i=a,b do peakmax=math.max(peakmax,F[i].peak or 0) end
+  local p=panels[1]; local mid=p.y+p.h/2
+  -- Peak envelope, not a sample waveform. Bars show measured peak, symmetric only for display.
+  for i=a,b do local f=F[i]; local x=X(f.project_sec); if x>=x0 and x<=x1 then local v=(f.peak or 0)/peakmax*(p.h/2-3); line(x,mid-v,x,mid+v,colors.muted,.65) end end
+  p=panels[2]; local mn,mx=pmin,pmax
+  if autofit then local l,h=127,0; for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then l=math.min(l,n.midi_pitch); h=math.max(h,n.midi_pitch) end end; if h>=l then mn,mx=l-2,h+2 end end
+  local names={'C','C#','D','D#','E','F','F#','G','G#','A','A#','B'}
+  for k=math.ceil(mn),math.floor(mx) do if mx-mn<19 or k%12==0 then local yy=Y(p,k,mn,mx); line(x0,yy,x1,yy,colors.grid,.7); text(70,yy-7,names[k%12+1]..(math.floor(k/12)-1),colors.muted) end end
+  for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then local l,r=clamp(X(n.start_sec),x0,x1),clamp(X(n.end_sec),x0,x1); local yy=Y(p,n.midi_pitch,mn,mx); if n.midi_pitch>=mn and n.midi_pitch<=mx then rect(l,yy-3,math.max(1,r-l),6,{.49,.57,.66},.8); if n.render_end_sec and math.abs(n.render_end_sec-n.end_sec)>.001 then local rr=clamp(X(n.render_end_sec),x0,x1); line(rr,yy-7,rr,yy+7,colors.micro); line(math.min(r,rr),yy+5,math.max(r,rr),yy+5,colors.micro) end end end end
+  if showraw then trace(p,'raw_midi',mn,mx,colors.raw) end; trace(p,'accepted_midi',mn,mx,colors.guided)
+  p=panels[3]; trace(p,'dbfs',-75,0,colors.raw); trace(p,'fast_dbfs',-75,0,colors.fast); trace(p,'macro_dbfs',-75,0,colors.macro); text(68,p.y+2,'0',colors.muted); text(55,p.y+p.h-17,'-75',colors.muted)
+  p=panels[4]; line(x0,Y(p,0,-18,18),x1,Y(p,0,-18,18),colors.grid); trace(p,'micro_db',-18,18,colors.micro); trace(p,'transient_db',-18,18,colors.raw); text(65,p.y+2,'+18',colors.muted); text(65,p.y+p.h-16,'-18',colors.muted)
+  p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); if not F[a].render_cc1 and not F[a].render_cc11 then trace(p,'render_selected_cc',0,127,colors.white) end
+  p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
+  local f=F[selected or (gfx.mouse_x>=x0 and gfx.mouse_x<=x1 and nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) or a)]
+  if f then local x=X(f.project_sec); if x>=x0 and x<=x1 then line(x,top,x,bottom,colors.white,.65) end
+    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
+    text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d'),colors.text)
+  end
+  local n=f and f.note_index and N[f.note_index]; if n and n.observed_decay_drop_db then text(10,H-20,'Decay drop '..fmt(n.observed_decay_drop_db,'%.1f')..' dB   Rate '..fmt(n.observed_decay_rate_db_per_sec,'%.1f')..' dB/s   Release candidate '..fmt(n.release_candidate_sec,'%.3fs')..'   Render end '..fmt(n.render_end_sec,'%.3fs'),colors.muted) else text(10,H-20,'Orange: raw | Green: guided / fast | Blue: macro / CC1 | Purple: micro / CC11 / changed note end',colors.muted) end
+  local left=(gfx.mouse_cap&1)==1; local right=(gfx.mouse_cap&2)==2
+  if left and not mouseprev then
+    local clicked=false; for _,b in ipairs(buttons) do if gfx.mouse_x>=b.x and gfx.mouse_x<=b.x+b.w and gfx.mouse_y>=b.y and gfx.mouse_y<=b.y+b.h then b.fn(); clicked=true; break end end
+    if not clicked and gfx.mouse_y>=top and gfx.mouse_y<=bottom and gfx.mouse_x>=x0 and gfx.mouse_x<=x1 then selected=nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) end
+  end
+  mouseprev=left
+  if right then if drag then start=clamp(drag.start-(gfx.mouse_x-drag.x)/(x1-x0)*span,lo,hi-span) else drag={x=gfx.mouse_x,start=start} end else drag=nil end
+  if gfx.mouse_wheel~=0 then zoom(2^(-gfx.mouse_wheel/240),clamp((gfx.mouse_x-x0)/(x1-x0),0,1)); gfx.mouse_wheel=0 end
+end
+gfx.init('Vocal Expression Inspector v0.3',1020,680)
+local function loop()
+  local ch=gfx.getchar(); if ch<0 or ch==27 then gfx.quit(); return end
+  local ok,err=xpcall(draw,debug.traceback); if not ok then gfx.quit(); R.MB(err,'VE Inspector',0); return end
+  gfx.update(); R.defer(loop)
+end
+loop()

@@ -1,0 +1,18 @@
+local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or './'
+local M=dofile(dir..'VE_Settings.lua'); local P=dofile(dir..'VE_profiles.lua')
+local d=M.defaults(); assert(M.encode(M.decode(M.encode(d)))==M.encode(d))
+local s=M.defaults(); s.name='strings'; s.env='dual'; s.mode='centered'; s.release='ring'; local e=M.effective(s,P); assert(e.cc==0 and e.mode=='off' and e.env=='legacy'); assert(s.mode=='centered' and s.env=='dual'); s.release='natural'; e=M.effective(s,P); assert(e.mode=='centered' and e.env=='dual'); s.name='percussion'; assert(M.effective(s,P).env=='legacy')
+assert(M.normalize({br=99,cc=-4,dr=1,tail=20000}).br==24); assert(M.normalize({}).vb==-1)
+-- Mock stock gfx to exercise the actual mouse callbacks and deferred lifecycle.
+local queue,stored,accepted={},'',nil
+local R={GetExtState=function() return stored end,SetExtState=function(_,_,v) stored=v end,defer=function(fn) queue[#queue+1]=fn end}
+local G={w=820,h=690,mouse_x=0,mouse_y=0,mouse_cap=0}; for _,k in ipairs({'set','rect','circle','setfont','drawstr','update','init','quit'}) do G[k]=function() end end; G.getchar=function() return 0 end
+local function tick() assert(#queue>0); table.remove(queue,1)() end
+local function click(x,y) G.mouse_x=x; G.mouse_y=y; G.mouse_cap=1; tick(); if #queue>0 then G.mouse_cap=0; tick() end end
+M.open(R,G,P,'Test',function(v) accepted=v end)
+click(290,110); click(610,220); click(290,337); click(543,525); click(700,665)
+assert(accepted.name=='strings' and accepted.release=='ring' and accepted.cc==0 and accepted.mode=='off' and accepted.env=='legacy')
+assert(M.decode(stored).mode=='centered' and M.decode(stored).env=='dual'); assert(#queue==0)
+G.mouse_cap=0; accepted=nil; M.open(R,G,P,'Test',function(v) accepted=v end); click(40,525); click(700,665); assert(accepted.mode=='centered' and accepted.env=='dual' and accepted.release=='natural')
+G.mouse_cap=0; accepted=nil; local before=stored; M.open(R,G,P,'Test',function(v) accepted=v end); click(35,665); click(590,665); assert(not accepted and stored==before)
+print('Settings: round-trip, validation, ring/dual compatibility, mocked selection, persistence, reset and cancel passed.')
