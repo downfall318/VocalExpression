@@ -164,6 +164,7 @@ function M.controller(n,f,cc,curve,u)
   if n.selected_cc==cc and f.render_selected_cc then return f.render_selected_cc end
   if cc==1 then return f.render_cc1 end
   if cc==11 then return f.render_cc11 end
+  if cc==7 then return f.render_cc7 end
 end
 function M.expression(p,emit)
   local n,edit=p.n,p.edit

@@ -9,7 +9,7 @@ function M.normalize(s)
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
   d.cc=num(s.cc,-1,119,d.cc,1); d.mode=enum(s.mode,{'off','centered','raw'},d.mode)
   d.br=num(s.br,1,24,d.br,1); d.vb=tonumber(s.vb)==-1 and -1 or num(s.vb,0,1,d.vb,.01)
-  d.dr=num(s.dr,12,72,d.dr,1); d.env=enum(s.env,{'legacy','fast','macro','dual'},d.env)
+  d.dr=num(s.dr,12,72,d.dr,1); d.env=enum(s.env,{'legacy','fast','macro','dual','triple'},d.env)
   d.release=enum(s.release,{'natural','infer','ring'},d.release); d.tail=num(s.tail,0,10000,d.tail,1)
   d.custom=num(s.custom,1,119,d.custom,1); d.manual_vb=num(s.manual_vb,0,1,d.manual_vb,.01)
   d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01)
@@ -18,7 +18,7 @@ end
 function M.effective(s,profiles)
   local d=M.normalize(s); local p=profiles[d.name]; local cc=d.cc==-1 and p.cc or d.cc
   if d.release=='ring' then d.cc=0; d.mode='off' end
-  if d.env=='dual' and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
+  if (d.env=='dual' or d.env=='triple') and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
   return d
 end
 local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity'}
@@ -57,7 +57,7 @@ function M.open(R,g,profiles,summary,on_accept)
     text(22,13,'Vocal Expression  /  Render settings',palette.text,22); text(23,43,summary,palette.muted,13)
     panel(68,68,'1  Instrument profile')
     for i,p in ipairs({'generic','strings','percussion'}) do local label=({'Generic','Strings / sustained','Percussion / plucked'})[i]; radio(34+(i-1)*251,102,238,label,s.name==p,true,function() s.name=p end) end
-    local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=7 and s.cc~=11
+    local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual' or e.env=='triple'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=7 and s.cc~=11
     panel(145,142,'2  Continuous dynamics')
     local ccs={{-1,'Profile default'},{0,'Off'},{1,'CC1'},{11,'CC11'},{7,'CC7 Volume'}}
     for i,p in ipairs(ccs) do
@@ -71,9 +71,9 @@ function M.open(R,g,profiles,summary,on_accept)
     button(680,174,28,26,'-',function() local v=s.cc-1; if v==7 or v==11 then v=v-1 end; s.custom=math.max(2,v); s.cc=s.custom end,false,custom and not ring and not dual)
     text(713,179,custom and tostring(s.cc) or '--',custom and palette.text or palette.dim); button(753,174,28,26,'+',function() local v=s.cc+1; if v==7 or v==11 then v=v+1 end; s.custom=math.min(119,v); s.cc=s.custom end,false,custom and not ring and not dual)
     -- Dual's fixed mapping is shown explicitly; selecting another envelope unlocks the CC row.
-    for i,p in ipairs({{'legacy','Raw RMS'},{'fast','Fast'},{'macro','Macro'},{'dual','Dual CC1 + CC11'}}) do radio(34+(i-1)*188,211,180,p[2],e.env==p[1],active and (p[1]~='dual' or s.name~='percussion'),function() s.env=p[1] end) end
+    for i,p in ipairs({{'legacy','Raw RMS'},{'fast','Fast'},{'macro','Macro'},{'dual','CC1 + CC11'},{'triple','CC1 + CC11 + CC7'}}) do radio(34+(i-1)*155,211,152,p[2],e.env==p[1],active and ((p[1]~='dual' and p[1]~='triple') or s.name~='percussion'),function() s.env=p[1] end) end
     text(34,248,'Dynamic range',active and palette.text or palette.dim); slider(160,246,420,s.dr,12,72,1,active,function(v) s.dr=v end); text(600,248,s.dr..' dB',active and palette.text or palette.dim)
-    hint(271,ring and 'Ring mode disables continuous CC and pitch bend.' or dual and 'Dual mapping is fixed: CC1 broad intensity, CC11 relative detail.' or (cc==0 and 'Continuous controllers are off; note velocity can still be mapped.' or 'Larger range preserves more quiet detail. Confirm the library supports the selected CC.'))
+    hint(271,ring and 'Ring mode disables continuous CC and pitch bend.' or e.env=='triple' and 'CC1 broad intensity, CC11 relative detail, CC7 fast vocal level.' or dual and 'Dual mapping is fixed: CC1 broad intensity, CC11 relative detail.' or (cc==0 and 'Continuous controllers are off; note velocity can still be mapped.' or 'Larger range preserves more quiet detail. Confirm the library supports the selected CC.'))
     panel(296,89,'3  Pitch expression')
     for i,p in ipairs({{'off','Off'},{'centered','Centered (correct tuning)'},{'raw','Raw vocal pitch'}}) do radio(34+(i-1)*251,329,244,p[2],e.mode==p[1],not ring,function() s.mode=p[1] end) end
     local bend=e.mode~='off'; text(34,357,'Bend range',bend and palette.text or palette.dim); slider(160,355,420,s.br,1,24,1,bend,function(v) s.br=v end); text(600,357,'+/- '..s.br..' semitones',bend and palette.text or palette.dim)
@@ -87,7 +87,7 @@ function M.open(R,g,profiles,summary,on_accept)
     text(34,550,'Extra gate',ring and palette.text or palette.dim); slider(160,548,420,s.tail,0,10000,25,ring,function(v) s.tail=v end); text(600,550,s.tail..' ms',ring and palette.text or palette.dim)
     hint(574,ring and 'Extends note lengths; does not synthesize decay. Same-pitch overlaps are capped.' or s.release=='infer' and 'Experimental: shorten quiet endings; may cut a deliberate diminuendo.' or 'Keep original note lengths; let the instrument determine the release.')
     local effective_cc=e.cc==-1 and profiles[e.name].cc or e.cc
-    local desc=e.env=='dual' and 'CC1 + CC11' or effective_cc==0 and 'CC off' or 'CC'..effective_cc
+    local desc=e.env=='triple' and 'CC1 + CC11 + CC7' or e.env=='dual' and 'CC1 + CC11' or effective_cc==0 and 'CC off' or 'CC'..effective_cc
     text(34,598,'Articulation sensitivity'); slider(210,596,365,s.sensitivity,0,1,.01,true,function(v) s.sensitivity=v end); text(600,598,math.floor(s.sensitivity*100+.5)..'%')
     text(24,624,'Output: '..desc..'  |  Bend: '..e.mode..'  |  Release: '..e.release,palette.accent,14)
     button(24,651,112,30,'Reset defaults',function() s=M.defaults() end); button(562,651,95,30,'Cancel',function() close(false) end); button(667,651,135,30,'Analyze',function() close(true) end,true)

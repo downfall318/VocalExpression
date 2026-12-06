@@ -45,7 +45,8 @@ end
 function M.controls(f,ref,range,profile,cc,mode)
   local function absolute(db) return round(profile.low+(profile.high-profile.low)*clamp(1+(db-ref)/range,0,1)) end
   local v={}
-  if mode=='dual' then
+  if mode=='dual' or mode=='triple' then
+    if mode=='triple' then v[7]=absolute(f.fast_db or f.db) end
     v[1]=absolute(f.macro_db or f.db)
     v[11]=f.active and round(clamp(100+2.5*f.micro_db,55,127)) or 55
   elseif cc>0 then

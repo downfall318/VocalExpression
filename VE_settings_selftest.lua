@@ -22,3 +22,21 @@ M.open(R,G,P,'Test',function(v) accepted=v end)
 click(485,188); click(700,665)
 assert(accepted.cc==7 and accepted.env=='macro' and M.decode(stored).cc==7)
 print('CC7 Volume selection from dual mode passed.')
+
+G.mouse_cap=0; accepted=nil
+M.open(R,G,P,'Test',function(v) accepted=v end)
+click(690,220); click(700,665)
+assert(accepted.env=='triple' and M.decode(stored).env=='triple')
+local dynamics=dofile(dir..'VE_dynamics.lua')
+local compose=dofile(dir..'VE_composition.lua')
+local frame={db=-24,macro_db=-26,fast_db=-22,micro_db=4,active=true}
+local controls=dynamics.controls(frame,-12,36,P.strings,7,'triple')
+local dual=dynamics.controls(frame,-12,36,P.strings,7,'dual')
+assert(controls[1]==dual[1] and controls[11]==dual[11] and controls[7]>controls[1])
+assert(not dual[7])
+local note={start_sec=0,end_sec=.02,selected_cc=7,frames={{project_sec=0,
+  render_cc1=controls[1],render_cc11=controls[11],render_cc7=controls[7]}}}
+local emitted={}
+compose.expression({n=note,edit={},s=0,e=.02},function(_,key,value) emitted[key]=value end)
+for _,cc in ipairs({1,11,7}) do assert(emitted[cc]==controls[cc]) end
+print('Three-controller settings, independent envelopes and Composer replay passed.')
