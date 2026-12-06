@@ -22,11 +22,11 @@ local function set(key,value)
   R.SetProjExtState(project,section,report(key),value)
 end
 local function load(p)
-  local ok,result=pcall(M.load,p)
+  local ok,result,analysis=pcall(M.load,p)
   if not ok then R.MB(tostring(result),'Could not load expression',0); return end
   path,notes,index,edits=p,result,1,{}
   bendMode=get('bendMode')
-  if bendMode~='Raw' and bendMode~='Off' then bendMode='Centered' end
+  if bendMode~='Raw' and bendMode~='Off' and bendMode~='Centered' then bendMode=analysis.bendMode or 'Centered' end
   profileSlot=get('profileSlot')
   if profileSlot=='' then profileSlot=slots[1] end
   tail=math.max(0,math.min(2,tonumber(get('tail')) or 0))
