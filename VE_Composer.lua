@@ -278,6 +278,26 @@ local function open()
         end
         return M.controller(n,n.frames[a],cc,nil,u)
       end
+      local function captureCurve(valueAt)
+        -- Preserve the recorded lane at the same times used by the MIDI renderer.
+        local points={}
+        local function capture(x,u,elapsed)
+          points[#points+1]={x=x,y=math.floor(valueAt(u,elapsed)+.5)}
+        end
+        if dst<=100 then
+          for k=0,math.ceil(dst/.01)-1 do
+            local elapsed=k*.01
+            local u=elapsed/dst
+            local x=math.floor(10000*u+.5)
+            if x<10000 then capture(x,u,elapsed) end
+          end
+        else
+          -- The saved curve format has 10,001 distinct horizontal positions.
+          for x=0,9999 do capture(x,x/10000) end
+        end
+        capture(10000,1)
+        return points
+      end
       button(26,y+44,162,laneNames[key] or 'Note velocity',function()
         local choices={laneNames[1],laneNames[11],laneNames[7]}
         if global then table.insert(choices,1,'Note velocity') end
@@ -289,9 +309,17 @@ local function open()
       end)
       button(194,y+44,128,'Shape...',function()
         local shapes=global and {Lift={minimum,56,88,110,127},Compress={32,48,64,80,96}} or
-          {Swell={16,42,78,106,124},Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}}
+          {Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}}
         local shape=menu(global and {'Lift','Compress'} or {'Swell','Accent','Fade out'})
-        if shape then bank[key]=M.points(shapes[shape]); persist() end
+        if shape=='Swell' then
+          local original=bank[key]
+          bank[key]=captureCurve(function(u,elapsed)
+            local value=original and M.curveValue(original,u) or sample(u,elapsed) or 100
+            local lift=math.min(value*.15,(127-value)*.5)
+            return value+lift*math.sin(math.pi*u)^2
+          end)
+          persist()
+        elseif shape then bank[key]=M.points(shapes[shape]); persist() end
       end)
       button(328,y+44,96,global and 'Identity' or 'Restore',function() bank[key]=nil; persist() end)
       local status=bank[key] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC'
@@ -331,24 +359,7 @@ local function open()
           elseif #n.frames==0 then
             bank[key]=M.points({100,100,100,100,100})
           else
-            -- Preserve the recorded lane at the same times used by the MIDI renderer.
-            local points={}
-            local function capture(x,u,elapsed)
-              points[#points+1]={x=x,y=math.floor((sample(u,elapsed) or 100)+.5)}
-            end
-            if dst<=100 then
-              for k=0,math.ceil(dst/.01)-1 do
-                local elapsed=k*.01
-                local u=elapsed/dst
-                local x=math.floor(10000*u+.5)
-                if x<10000 then capture(x,u,elapsed) end
-              end
-            else
-              -- The saved curve format has 10,001 distinct horizontal positions.
-              for x=0,9999 do capture(x,x/10000) end
-            end
-            capture(10000,1)
-            bank[key]=points
+            bank[key]=captureCurve(function(u,elapsed) return sample(u,elapsed) or 100 end)
           end
         end
         local pts=bank[key]

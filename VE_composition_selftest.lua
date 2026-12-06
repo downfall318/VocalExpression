@@ -83,6 +83,12 @@ local function test()
     current=expected[k] or current
     if k>2 then assert(M.curveValue(preserved,k/200)==current,'First edit changed a distant frame') end
   end
+  G.showmenu=function() return 1 end
+  click(225,321) -- swell over the manually edited attack
+  local swell=assert(M.decodeCurve(store[framePath..'|1/cc11']))
+  assert(swell[1].y==preserved[1].y and swell[#swell].y==preserved[#preserved].y)
+  assert(M.curveValue(swell,.5)>M.curveValue(preserved,.5))
+  G.showmenu=function() return 14 end
   click(355,321) -- restore
   click(60,282) -- note tab
   click(500,117) -- second note in the piano roll
@@ -95,10 +101,14 @@ local function test()
   G.showmenu=function() return 3 end
   click(50,321) -- CC7 volume
   G.showmenu=function() return 1 end
-  click(225,321) -- swell
+  click(225,321) -- swell on a lane without recorded CC
+  local swell=M.decodeCurve(store[framePath..'|2/cc7'])
+  assert(swell[1].y==100 and swell[#swell].y==100 and M.curveValue(swell,.5)==114)
+  G.showmenu=function() return 2 end
+  click(225,321) -- accent supplies five editable points
   click(59,413) -- drag the first point near zero
   local saved=M.decodeCurve(store[framePath..'|2/cc7'])
-  assert(#saved==5 and saved[2].y==42)
+  assert(#saved==5 and saved[2].y==82)
   click(126,400) -- insert between the first two points
   saved=M.decodeCurve(store[framePath..'|2/cc7'])
   assert(#saved==6 and saved[2].x>0 and saved[2].x<2500)
@@ -113,7 +123,7 @@ local function test()
       values[#values+1]=event[8]
     end
   end
-  assert(#values>20 and values[1]<20 and values[#values]>120)
+  assert(#values>20 and values[1]<20 and values[#values]==58)
   click(480,282) -- global velocity response
   click(335,365) -- add response point
   local response=M.decodeCurve(store[framePath..'|response/velocity'])
