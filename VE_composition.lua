@@ -193,8 +193,10 @@ function M.expression(p,emit)
     for _,cc in ipairs({1,11,7}) do
       local curve=edit.curves and edit.curves[cc]
       local value=M.controller(n,f,cc,curve,elapsed/dst)
+      value=M.response(p.responses and p.responses[cc],value,0)
+      -- Channel reset values are already in output MIDI units.
       if k==0 and value==nil and p.restore then value=p.restore[cc] end
-      send(cc,M.response(p.responses and p.responses[cc],value,0))
+      send(cc,value)
     end
     if f and n.selected_cc and n.selected_cc>0 and n.selected_cc~=1 and n.selected_cc~=7 and n.selected_cc~=11 then
       send(n.selected_cc,f.render_selected_cc)
