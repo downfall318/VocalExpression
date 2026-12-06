@@ -179,7 +179,7 @@ local function run(config)
       local init=n.frames[1]; local initdb=init and init.db or ref-dr
       local initial=init and init.controls or E.controls({db=initdb},ref,dr,profile,cc,env)
       for k,val in pairs(initial) do send(n.s,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,n.s end
-      local smooth=newBend()
+      local smooth=newBend(mode~='raw' and mode~='off')
       local function safe_cents(f)
         if not f or not f.pitch then return nil end
         local v=mode=='raw' and (100*(f.pitch-n.pitch)) or f.centered_cents
