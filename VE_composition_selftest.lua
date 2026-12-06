@@ -41,7 +41,10 @@ local function test()
     local p=plan[1]
     local oldVibrato=p.edit.vibrato
     p.edit.vibrato=1
-    for i,f in ipairs(p.n.frames) do f.render_cc7=30+i%70 end
+    for i,f in ipairs(p.n.frames) do
+      f.render_cc7=30+i%70
+      f.accepted_midi=p.n.midi_pitch+f.centered_cents/100
+    end
     local function capture(response)
       p.responses=response
       local other,volume={},{}
@@ -58,7 +61,7 @@ local function test()
       assert(a==b,'CC7 response altered non-CC7 events in '..mode)
       assert(va~=vb,'CC7 response test did not change volume')
     end
-    for _,f in ipairs(p.n.frames) do f.render_cc7=nil end
+    for _,f in ipairs(p.n.frames) do f.render_cc7,f.accepted_midi=nil,nil end
     p.responses,p.bendMode=nil,nil
     p.edit.vibrato=oldVibrato
   end
