@@ -1,6 +1,6 @@
 # Vocal Expression
 
-Vocal Expression combines corrected MIDI notes from Melodyne with pitch and dynamics from the original solo vocal. Use it in REAPER to play a virtual instrument with the singer’s phrasing.
+Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Transcriber) with pitch and dynamics from the original solo vocal. Use it in REAPER to play a virtual instrument with the singer’s phrasing.
 
 ## Features
 
@@ -12,6 +12,6 @@ Vocal Expression combines corrected MIDI notes from Melodyne with pitch and dyna
 ## Quick start
 
 1. Keep the Lua files in one folder. In REAPER’s **Actions → Show action list**, choose **New action → Load ReaScript** and load `VE_Analyze_and_Render.lua` and `VE_Expression_Inspector.lua`.
-2. Align the original vocal audio with its corrected, monophonic MIDI transcription. Stop playback and select both items.
+2. Align the original vocal audio (or the corrected vocal audio) with its corrected, monophonic MIDI transcription. Stop playback and select both items.
 3. Run **VE_Analyze_and_Render**, choose the expression settings, and click **Analyze**. You can render immediately or edit the saved analysis first.
 4. Run **VE_Expression_Inspector** and click **Compose**. Select a piano-roll note to edit it, then select your instrument track in REAPER and click **Render new MIDI take**.
