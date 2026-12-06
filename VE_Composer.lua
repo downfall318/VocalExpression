@@ -308,7 +308,7 @@ local function open()
         end
       end)
       button(194,y+44,128,'Shape...',function()
-        local shapes=global and {Lift={minimum,37,70,100,127},Compress={minimum,36,64,92,119}} or
+        local shapes=global and {Lift={minimum,56,88,110,127},Compress={key=='velocity' and 32 or 0,48,64,80,96}} or
           {Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}}
         local shape=menu(global and {'Lift','Compress'} or {'Swell','Accent','Fade out'})
         if shape=='Swell' then
