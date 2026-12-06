@@ -147,15 +147,14 @@ local function test()
   end
   assert(#values>20 and values[1]<20 and values[#values]==58)
   click(480,282) -- global velocity response
+  local expectedPresets={{1,56,88,110,127},{32,48,64,80,96}}
   for choice=1,2 do
     G.showmenu=function() return choice end
     click(225,321)
     local curve=assert(M.decodeCurve(store[framePath..'|response/velocity']))
-    local previous=0
-    for v=1,127 do
-      local out=M.response(curve,v,1)
-      assert(out>=previous and math.abs(out-v)<=8)
-      previous=out
+    assert(#curve==5)
+    for i,p in ipairs(curve) do
+      assert(p.y==expectedPresets[choice][i])
     end
   end
   click(355,321) -- identity
