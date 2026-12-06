@@ -35,6 +35,28 @@ local function test()
   assert(crossings==9,'Vibrato rate changed on a doubled-duration note')
   plan[1].edit.vibrato=0
   M.expression(plan[1],function(_,k,v) if k=='bend' then assert(math.abs(v-8192)<65) end end)
+  -- Preserve recorded timestamps and use the analysis range rather than 2 semitones.
+  do
+    local p={s=2,e=2.1,finish=2.1,bendMode='Centered',edit={},n={
+      start_sec=1,end_sec=1.1,midi_pitch=60,bendRange=12,
+      frames={{project_sec=1.004,accepted_midi=60.6,centered_cents=60,render_cc7=40},
+        {project_sec=1.014,accepted_midi=60.9,centered_cents=90,render_cc7=70}}}}
+    local function collect()
+      local events={}
+      M.expression(p,function(t,k,v)
+        if k=='bend' then events[#events+1]={t=t,v=v} end
+      end)
+      return events
+    end
+    local bends=collect()
+    assert(#bends==2 and bends[1].v==8602 and bends[2].v==8806)
+    assert(math.abs(bends[1].t-2)<1e-8 and math.abs(bends[2].t-2.014)<1e-8)
+    p.responses={[7]=M.points({0,10,127})}
+    local edited=collect()
+    for i,v in ipairs(bends) do assert(edited[i].t==v.t and edited[i].v==v.v) end
+    p.bendMode='Off'
+    assert(#collect()==0)
+  end
   -- A reused channel needs a literal reset even with a global response.
   local empty=plan[2]
   empty.responses={[7]=M.points({32,96})}

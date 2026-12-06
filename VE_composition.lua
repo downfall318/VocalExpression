@@ -33,25 +33,31 @@ function M.load(path)
     assert(n.end_qn>n.start_qn and n.end_sec>n.start_sec,'Invalid note duration')
     n.frames={}
   end
-  -- Older note reports stored the selected controller only in the sibling metadata.
-  if not notes[1].selected_cc then
-    local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
-    if meta then
-      local cc
-      for line in meta:lines() do
-        cc=tonumber(line:match('^CC:%s*(%d+)'))
-        if cc then break end
+  local settings={}
+  local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
+  if meta then
+    for line in meta:lines() do
+      local cc=tonumber(line:match('^CC:%s*(%d+)'))
+      if cc then settings.cc=cc end
+      local mode,range=line:match('^Bend mode/range:%s*(%a+)%s*/%s*(%d+)')
+      range=tonumber(range)
+      if range and range>=1 and range<=24 then
+        settings.bendRange=range
+        settings.bendMode=({raw='Raw',centered='Centered',off='Off'})[mode:lower()]
       end
-      meta:close()
-      for _,n in ipairs(notes) do n.selected_cc=cc end
     end
+    meta:close()
+  end
+  for _,n in ipairs(notes) do
+    n.selected_cc=n.selected_cc or settings.cc
+    n.bendRange=settings.bendRange
   end
   local frames=csv(path,{'project_sec'})
   for _,f in ipairs(frames) do
     local n=notes[f.note_index]
     if n then n.frames[#n.frames+1]=f end
   end
-  return notes
+  return notes,settings
 end
 function M.vibrato(n,t)
   if not n.vibrato_cos_cents or t<n.vibrato_start_sec or t>n.vibrato_end_sec then return 0 end
@@ -168,9 +174,41 @@ function M.controller(n,f,cc,curve,u)
   if cc==11 then return f.render_cc11 end
   if cc==7 then return f.render_cc7 end
 end
+-- Preserve the actual analysis frame timing and pitch when pitch is unedited.
+function M.originalBends(p,emit)
+  local n,edit=p.n,p.edit
+  local range=n.bendRange
+  if not range or math.abs((p.e-p.s)-(n.end_sec-n.start_sec))>0.000002
+    or (edit.bend or 1)~=1 or (edit.vibrato or 1)~=1 then return false end
+  if p.bendMode=='Off' then return true end
+  local smooth=newBend()
+  local function safe(f)
+    local cents=f and f.accepted_midi and (p.bendMode=='Raw' and 100*(f.accepted_midi-n.midi_pitch) or f.centered_cents)
+    if cents and math.abs(cents)<=math.min(350,100*range) then return cents end
+  end
+  local function bend(t,cents)
+    emit(t,'bend',clamp(math.floor(8192+cents/(100*range)*8192+.5),0,16383))
+  end
+  local last=smooth(p.s,safe(n.frames[1]))
+  local lastTime=p.s
+  bend(p.s,last)
+  for _,f in ipairs(n.frames) do
+    local t=p.s+(f.project_sec-n.start_sec)
+    if t>p.s+.0001 and t<p.finish then
+      local v=smooth(t,safe(f))
+      if (v==0 and last~=0) or math.abs(v-last)>=3 or (math.abs(v-last)>.5 and t-lastTime>=.05) then
+        bend(t,v)
+        last,lastTime=v,t
+      end
+    end
+  end
+  return true
+end
 function M.expression(p,emit)
+  local original=M.originalBends(p,emit)
   local smooth=newBend()
   local n,edit=p.n,p.edit
+  local range=n.bendRange or 2
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
   local j,last=1,{}
   local entry=0
@@ -206,7 +244,7 @@ function M.expression(p,emit)
       pitch=f and f.accepted_midi and 100*(f.accepted_midi-n.midi_pitch)
     end
     local cents
-    if p.bendMode~='Off' and pitch and math.abs(pitch)<=350 then
+    if not original and p.bendMode~='Off' and pitch and math.abs(pitch)<=math.min(350,100*range) then
       local fitted=M.vibrato(n,f.project_sec)
       local replacement=0
       if n.vibrato_start_sec and t>=n.vibrato_start_sec and t<=n.vibrato_end_sec then
@@ -216,9 +254,9 @@ function M.expression(p,emit)
       end
       cents=(pitch-fitted+replacement)*(edit.bend or 1)
     end
-    if p.bendMode~='Off' then
+    if not original and p.bendMode~='Off' then
       cents=smooth(p.s+elapsed,cents)
-      send('bend',clamp(math.floor(8192+8192*cents/200+.5),0,16383))
+      send('bend',clamp(math.floor(8192+8192*cents/(100*range)+.5),0,16383))
     end
   end
 end
