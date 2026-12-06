@@ -139,9 +139,9 @@ function M.decodeCurve(data)
     return
   end
   for token in (data..','):gmatch('(.-),') do
-    local x,y=token:match('^(%d+):(%d+)$')
+    local x,y=token:match('^(%d+):(%d+%.?%d*)$')
     x,y=tonumber(x),tonumber(y)
-    if not x or x>10000 or y>127 or (#points>0 and x<=points[#points].x) then return end
+    if not x or x>10000 or y%1~=0 or y>127 or (#points>0 and x<=points[#points].x) then return end
     points[#points+1]={x=x,y=y}
   end
   if #points>=2 and points[1].x==0 and points[#points].x==10000 then return points end
