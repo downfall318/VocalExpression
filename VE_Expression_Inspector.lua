@@ -106,7 +106,7 @@ local function draw()
   if showraw then trace(p,'raw_midi',mn,mx,colors.raw) end; trace(p,'accepted_midi',mn,mx,colors.guided)
   p=panels[3]; trace(p,'dbfs',-75,0,colors.raw); trace(p,'fast_dbfs',-75,0,colors.fast); trace(p,'macro_dbfs',-75,0,colors.macro); text(68,p.y+2,'0',colors.muted); text(55,p.y+p.h-17,'-75',colors.muted)
   p=panels[4]; line(x0,Y(p,0,-18,18),x1,Y(p,0,-18,18),colors.grid); trace(p,'micro_db',-18,18,colors.micro); trace(p,'transient_db',-18,18,colors.raw); text(65,p.y+2,'+18',colors.muted); text(65,p.y+p.h-16,'-18',colors.muted)
-  p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); if not F[a].render_cc1 and not F[a].render_cc11 then trace(p,'render_selected_cc',0,127,colors.white) end
+  p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); trace(p,'render_cc7',0,127,colors.raw); if not F[a].render_cc1 and not F[a].render_cc11 and not F[a].render_cc7 then trace(p,'render_selected_cc',0,127,colors.white) end
   p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
   end
   local f=F[selected or (gfx.mouse_x>=x0 and gfx.mouse_x<=x1 and nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) or a)]
@@ -118,7 +118,7 @@ local function draw()
       if n then text(10,H-20,'Legato '..fmt(n.legato_score)..'   Staccato '..fmt(n.staccato_score)..'   Marcato '..fmt(n.marcato_score)..'   Slide '..fmt(n.portamento_score)..'   Reattack '..fmt(n.rearticulation_score)) end
     else
     text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
-    text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d'),colors.text)
+    text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d')..'   CC7 '..fmt(f.render_cc7,'%d'),colors.text)
   end
   end
   if not acousticView then
