@@ -109,3 +109,11 @@ local ok,err=xpcall(test,debug.traceback)
 os.remove(framePath); os.remove(notePath)
 assert(ok,err)
 print('Cached reports, fitted vibrato, tempo scaling, channel allocation, persisted edits and graphical render passed.')
+local filter=dofile(dir..'VE_bend.lua')()
+assert(filter(0,35)==35 and filter(.01,120)==120)
+assert(filter(.02,nil)==120 and math.abs(filter(.06,nil)-60)<.001)
+assert(filter(.10,nil)==0)
+assert(filter(.11,150)<60)
+assert(filter(.16,150)<150) -- another gap starts recovery again
+for k=17,22 do filter(k/100,150) end
+assert(filter(.23,-35)==-35)

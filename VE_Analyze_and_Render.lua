@@ -6,6 +6,7 @@ local R=reaper
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local D=dofile(dir..'VE_core.lua'); local E=dofile(dir..'VE_dynamics.lua'); local profiles=dofile(dir..'VE_profiles.lua'); local T=dofile(dir..'VE_decay.lua')
 local acoustic=dofile(dir..'VE_acoustics.lua')
+local newBend=dofile(dir..'VE_bend.lua')
 local function fail(s) R.MB(s,'Vocal Expression',0) end
 local function check(ok,s) if not ok then error(s,0) end end
 local function pos(i) return R.GetMediaItemInfo_Value(i,'D_POSITION') end
@@ -178,18 +179,19 @@ local function run(config)
       local init=n.frames[1]; local initdb=init and init.db or ref-dr
       local initial=init and init.controls or E.controls({db=initdb},ref,dr,profile,cc,env)
       for k,val in pairs(initial) do send(n.s,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,n.s end
+      local smooth=newBend()
       local function safe_cents(f)
         if not f or not f.pitch then return nil end
         local v=mode=='raw' and (100*(f.pitch-n.pitch)) or f.centered_cents
         if v and math.abs(v)<=math.min(350,100*br) then return v end
       end
-      if mode~='off' then local b=safe_cents(init) or 0; bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s end
+      if mode~='off' then local b=smooth(n.s,safe_cents(init)); bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s end
       for _,f in ipairs(n.frames) do
         if f.t>n.s+0.0001 and f.t<n.render_end then
           for k,val in pairs(f.controls) do if lastcc[k]==nil or math.abs(val-lastcc[k])>=2 or (val~=lastcc[k] and f.t-lastcc_t[k]>=0.05) then send(f.t,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,f.t end end
           if mode~='off' then
-            local b=safe_cents(f)
-            if b and (math.abs(b-lastbend)>=3 or (math.abs(b-lastbend)>0.5 and f.t-lastbend_t>=0.05)) then bend(f.t,n.ch,b); lastbend,lastbend_t=b,f.t end
+            local b=smooth(f.t,safe_cents(f))
+            if (b==0 and lastbend~=0 or math.abs(b-lastbend)>=3 or (math.abs(b-lastbend)>0.5 and f.t-lastbend_t>=0.05)) then bend(f.t,n.ch,b); lastbend,lastbend_t=b,f.t end
           end
         end
       end
