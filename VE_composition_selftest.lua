@@ -15,7 +15,7 @@ local function test()
     local t=k/100
     local cents=35*math.cos(2*math.pi*5*t)
     fs[#fs+1]={t=t,pitch=60+cents/100}
-    lines[#lines+1]=table.concat({t,1,cents,75,100},',')
+    lines[#lines+1]=table.concat({t,1,cents,75,k==82 and '42.000000' or '100.000000'},',')
   end
   local fit=assert(D.vibrato(fs,.01))
   assert(math.abs(fit.rate-5)<.2)
@@ -70,6 +70,21 @@ local function test()
   local function click(x,y)
     G.mouse_x,G.mouse_y,G.mouse_cap=x,y,1; queue(); G.mouse_cap=0; queue()
   end
+  G.line=function() end
+  click(358,282) -- first note, default CC11 lane
+  click(59,413) -- edit the attack without touching the short dip late in the note
+  assert(M.decodeCurve('0:100.0,10000:42.0')[2].y==42)
+  local preserved=assert(M.decodeCurve(store[framePath..'|1/cc11']))
+  local expected={}
+  local recorded=plan[1]
+  M.expression(recorded,function(t,k,v) if k==11 then expected[math.floor(t*100+.5)]=v end end)
+  local current
+  for k=0,199 do
+    current=expected[k] or current
+    if k>2 then assert(M.curveValue(preserved,k/200)==current,'First edit changed a distant frame') end
+  end
+  click(355,321) -- restore
+  click(60,282) -- note tab
   click(500,117) -- second note in the piano roll
   click(52,374) -- output pitch, choose one semitone up
   click(530,450)
