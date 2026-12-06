@@ -125,6 +125,18 @@ local function test()
   end
   assert(#values>20 and values[1]<20 and values[#values]==58)
   click(480,282) -- global velocity response
+  for choice=1,2 do
+    G.showmenu=function() return choice end
+    click(225,321)
+    local curve=assert(M.decodeCurve(store[framePath..'|response/velocity']))
+    local previous=0
+    for v=1,127 do
+      local out=M.response(curve,v,1)
+      assert(out>=previous and math.abs(out-v)<=8)
+      previous=out
+    end
+  end
+  click(355,321) -- identity
   click(335,365) -- add response point
   local response=M.decodeCurve(store[framePath..'|response/velocity'])
   assert(#response==3)
