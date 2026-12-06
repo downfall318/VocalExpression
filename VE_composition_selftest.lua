@@ -35,6 +35,36 @@ local function test()
   assert(crossings==9,'Vibrato rate changed on a doubled-duration note')
   plan[1].edit.vibrato=0
   M.expression(plan[1],function(_,k,v) if k=='bend' then assert(math.abs(v-8192)<65) end end)
+  -- A CC7 response must not change any other event, including bend time,
+  -- value, and ordering. Include a moving recorded volume lane.
+  do
+    local p=plan[1]
+    local oldVibrato=p.edit.vibrato
+    p.edit.vibrato=1
+    for i,f in ipairs(p.n.frames) do
+      f.render_cc7=30+i%70
+      f.accepted_midi=p.n.midi_pitch+f.centered_cents/100
+    end
+    local function capture(response)
+      p.responses=response
+      local other,volume={},{}
+      M.expression(p,function(t,k,v)
+        local lane=k==7 and volume or other
+        lane[#lane+1]=string.format('%.12f:%s:%d',t,tostring(k),v)
+      end)
+      return table.concat(other,'\n'),table.concat(volume,'\n')
+    end
+    for _,mode in ipairs({'Centered','Raw','Off'}) do
+      p.bendMode=mode
+      local a,va=capture(nil)
+      local b,vb=capture({[7]=M.points({0,8,118,127})})
+      assert(a==b,'CC7 response altered non-CC7 events in '..mode)
+      assert(va~=vb,'CC7 response test did not change volume')
+    end
+    for _,f in ipairs(p.n.frames) do f.render_cc7,f.accepted_midi=nil,nil end
+    p.responses,p.bendMode=nil,nil
+    p.edit.vibrato=oldVibrato
+  end
   -- A reused channel needs a literal reset even with a global response.
   local empty=plan[2]
   empty.responses={[7]=M.points({32,96})}
