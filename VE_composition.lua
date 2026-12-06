@@ -1,4 +1,6 @@
 -- Cached expression model. All times are seconds except explicitly named QN fields.
+local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or './'
+local newBend=dofile(dir..'VE_bend.lua')
 local M={}
 local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
 local function fields(s)
@@ -167,6 +169,7 @@ function M.controller(n,f,cc,curve,u)
   if cc==7 then return f.render_cc7 end
 end
 function M.expression(p,emit)
+  local smooth=newBend()
   local n,edit=p.n,p.edit
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
   local j,last=1,{}
@@ -200,6 +203,7 @@ function M.expression(p,emit)
     if p.bendMode=='Raw' then
       pitch=f and f.accepted_midi and 100*(f.accepted_midi-n.midi_pitch)
     end
+    local cents
     if p.bendMode~='Off' and pitch and math.abs(pitch)<=350 then
       local fitted=M.vibrato(n,f.project_sec)
       local replacement=0
@@ -208,9 +212,12 @@ function M.expression(p,emit)
         local phase=2*math.pi*n.vibrato_hz*(n.vibrato_start_sec+elapsed-entry-n.vibrato_origin_sec)
         replacement=(n.vibrato_cos_cents*math.cos(phase)+n.vibrato_sin_cents*math.sin(phase))*(edit.vibrato or 1)
       end
-      local cents=(pitch-fitted+replacement)*(edit.bend or 1)
+      cents=(pitch-fitted+replacement)*(edit.bend or 1)
+    end
+    if p.bendMode~='Off' then
+      cents=smooth(p.s+elapsed,cents)
       send('bend',clamp(math.floor(8192+8192*cents/200+.5),0,16383))
-    elseif k==0 and p.bendMode~='Off' then send('bend',8192) end
+    end
   end
 end
 return M
