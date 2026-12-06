@@ -169,7 +169,8 @@ function M.controller(n,f,cc,curve,u)
   if cc==7 then return f.render_cc7 end
 end
 function M.expression(p,emit)
-  local smooth=newBend()
+  local centered=p.bendMode~='Raw' and p.bendMode~='Off'
+  local smooth=newBend(centered)
   local n,edit=p.n,p.edit
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
   local j,last=1,{}
@@ -204,7 +205,7 @@ function M.expression(p,emit)
       pitch=f and f.accepted_midi and 100*(f.accepted_midi-n.midi_pitch)
     end
     local cents
-    if p.bendMode~='Off' and pitch and math.abs(pitch)<=350 then
+    if p.bendMode~='Off' and pitch and math.abs(pitch)<=(centered and 200 or 350) then
       local fitted=M.vibrato(n,f.project_sec)
       local replacement=0
       if n.vibrato_start_sec and t>=n.vibrato_start_sec and t<=n.vibrato_end_sec then
