@@ -57,13 +57,19 @@ function M.open(R,g,profiles,summary,on_accept)
     text(22,13,'Vocal Expression  /  Render settings',palette.text,22); text(23,43,summary,palette.muted,13)
     panel(68,68,'1  Instrument profile')
     for i,p in ipairs({'generic','strings','percussion'}) do local label=({'Generic','Strings / sustained','Percussion / plucked'})[i]; radio(34+(i-1)*251,102,238,label,s.name==p,true,function() s.name=p end) end
-    local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=11
+    local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=7 and s.cc~=11
     panel(145,142,'2  Continuous dynamics')
-    local ccs={{-1,'Profile default'},{0,'Off'},{1,'CC1'},{11,'CC11'}}
-    for i,p in ipairs(ccs) do radio(34+(i-1)*138,178,132,p[2],not ring and s.cc==p[1] or ring and p[1]==0,not ring and not dual,function() s.cc=p[1] end) end
-    radio(586,178,90,'Custom',custom and not ring,not ring and not dual,function() s.cc=s.custom; if s.cc==1 or s.cc==11 then s.cc=2 end end)
-    button(680,174,28,26,'-',function() local v=s.cc-1; if v==11 then v=10 end; s.custom=math.max(2,v); s.cc=s.custom end,false,custom and not ring and not dual)
-    text(713,179,custom and tostring(s.cc) or '--',custom and palette.text or palette.dim); button(753,174,28,26,'+',function() local v=s.cc+1; if v==11 then v=12 end; s.custom=math.min(119,v); s.cc=s.custom end,false,custom and not ring and not dual)
+    local ccs={{-1,'Profile default'},{0,'Off'},{1,'CC1'},{11,'CC11'},{7,'CC7 Volume'}}
+    for i,p in ipairs(ccs) do
+      local selected=not ring and not dual and s.cc==p[1] or ring and p[1]==0
+      radio(34+(i-1)*110,178,108,p[2],selected,not ring,function()
+        if dual then s.env='macro' end
+        s.cc=p[1]
+      end)
+    end
+    radio(586,178,90,'Custom',custom and not ring,not ring and not dual,function() s.cc=s.custom; if s.cc==1 or s.cc==7 or s.cc==11 then s.cc=2 end end)
+    button(680,174,28,26,'-',function() local v=s.cc-1; if v==7 or v==11 then v=v-1 end; s.custom=math.max(2,v); s.cc=s.custom end,false,custom and not ring and not dual)
+    text(713,179,custom and tostring(s.cc) or '--',custom and palette.text or palette.dim); button(753,174,28,26,'+',function() local v=s.cc+1; if v==7 or v==11 then v=v+1 end; s.custom=math.min(119,v); s.cc=s.custom end,false,custom and not ring and not dual)
     -- Dual's fixed mapping is shown explicitly; selecting another envelope unlocks the CC row.
     for i,p in ipairs({{'legacy','Raw RMS'},{'fast','Fast'},{'macro','Macro'},{'dual','Dual CC1 + CC11'}}) do radio(34+(i-1)*188,211,180,p[2],e.env==p[1],active and (p[1]~='dual' or s.name~='percussion'),function() s.env=p[1] end) end
     text(34,248,'Dynamic range',active and palette.text or palette.dim); slider(160,246,420,s.dr,12,72,1,active,function(v) s.dr=v end); text(600,248,s.dr..' dB',active and palette.text or palette.dim)

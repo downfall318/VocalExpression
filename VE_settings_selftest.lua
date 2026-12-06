@@ -16,3 +16,9 @@ assert(M.decode(stored).mode=='centered' and M.decode(stored).env=='dual'); asse
 G.mouse_cap=0; accepted=nil; M.open(R,G,P,'Test',function(v) accepted=v end); click(40,525); click(700,665); assert(accepted.mode=='centered' and accepted.env=='dual' and accepted.release=='natural')
 G.mouse_cap=0; accepted=nil; local before=stored; M.open(R,G,P,'Test',function(v) accepted=v end); click(35,665); click(590,665); assert(not accepted and stored==before)
 print('Settings: round-trip, validation, ring/dual compatibility, mocked selection, persistence, reset and cancel passed.')
+
+G.mouse_cap=0; accepted=nil
+M.open(R,G,P,'Test',function(v) accepted=v end)
+click(485,188); click(700,665)
+assert(accepted.cc==7 and accepted.env=='macro' and M.decode(stored).cc==7)
+print('CC7 Volume selection from dual mode passed.')
