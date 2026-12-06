@@ -35,6 +35,13 @@ local function test()
   assert(crossings==9,'Vibrato rate changed on a doubled-duration note')
   plan[1].edit.vibrato=0
   M.expression(plan[1],function(_,k,v) if k=='bend' then assert(math.abs(v-8192)<65) end end)
+  -- A reused channel needs a literal reset even with a global response.
+  local empty=plan[2]
+  empty.responses={[7]=M.points({32,96})}
+  empty.restore={[7]=100}
+  local reset
+  M.expression(empty,function(_,cc,v) if cc==7 then reset=v end end)
+  assert(reset==100)
   local flat=M.plan(notes,{},function(q) return q end,0)
   assert(flat[1].ch==flat[2].ch)
   local switched=M.plan(notes,{},function(q) return q end,0,function() return 24 end)
