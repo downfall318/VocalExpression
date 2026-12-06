@@ -300,16 +300,19 @@ local function open()
         local input=math.floor(minimum+u*(127-minimum)+.5)
         status=string.format('In %d / Out %d',input,M.response(bank[key],input,minimum))
       end
+      local response=not global and responses[key]
+      if response then status='Gold: after global curve' end
       text(435,y+51,status,soft,13)
       box(x,gy,gw,gh,bg); text(23,gy,'127',soft,12); text(35,gy+gh-13,tostring(minimum),soft,12)
       local points=bank[key]
       local function Y(v) return gy+gh*(1-(v-minimum)/(127-minimum)) end
-      local function trace(edited,color)
+      local function trace(edited,color,remap)
         local last
         gfx.set(table.unpack(color))
         for i=0,100 do
           local u=i/100
           local v=edited and M.curveValue(edited,u) or sample(u)
+          v=M.response(remap,v,minimum)
           if v and last then gfx.line(x+gw*(i-1)/100,Y(last),x+gw*u,Y(v),1) end
           last=v
         end
@@ -321,6 +324,7 @@ local function open()
         trace(points,mint)
         for _,p in ipairs(points) do box(x+gw*p.x/10000-3,Y(p.y)-3,6,6,mint) end
       end
+      if response then trace(points,{1,.79,.35},response) end
       target(x,gy,gw,gh,function()
         if not bank[key] then
           if global then bank[key]=M.points({minimum,127})
