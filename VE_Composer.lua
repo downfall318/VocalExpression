@@ -269,12 +269,12 @@ local function open()
         set(global and ('response/'..key) or (index..'/cc'..key),M.encodeCurve(bank[key]))
       end
       local dst=R.TimeMap2_QNToTime(project,n.end_qn)-R.TimeMap2_QNToTime(project,n.start_qn)
-      local function sample(u)
+      local function sample(u,elapsed)
         if global then return math.floor(minimum+(127-minimum)*u+.5) end
-        local t=n.start_sec+M.sourceTime(dst*u,n.end_sec-n.start_sec,dst)
+        local t=n.start_sec+M.sourceTime(elapsed or dst*u,n.end_sec-n.start_sec,dst)
         local a,b=1,#n.frames
         while a<b do local m=(a+b)//2
-          if (n.frames[m].project_sec+n.frames[m+1].project_sec)/2<t then a=m+1 else b=m end
+          if (n.frames[m].project_sec+n.frames[m+1].project_sec)/2<=t then a=m+1 else b=m end
         end
         return M.controller(n,n.frames[a],cc,nil,u)
       end
@@ -328,10 +328,27 @@ local function open()
       target(x,gy,gw,gh,function()
         if not bank[key] then
           if global then bank[key]=M.points({minimum,127})
+          elseif #n.frames==0 then
+            bank[key]=M.points({100,100,100,100,100})
           else
-            local values={}
-            for j=0,4 do values[j+1]=sample(j/4) or 100 end
-            bank[key]=M.points(values)
+            -- Preserve the recorded lane at the same times used by the MIDI renderer.
+            local points={}
+            local function capture(x,u,elapsed)
+              points[#points+1]={x=x,y=math.floor((sample(u,elapsed) or 100)+.5)}
+            end
+            if dst<=100 then
+              for k=0,math.ceil(dst/.01)-1 do
+                local elapsed=k*.01
+                local u=elapsed/dst
+                local x=math.floor(10000*u+.5)
+                if x<10000 then capture(x,u,elapsed) end
+              end
+            else
+              -- The saved curve format has 10,001 distinct horizontal positions.
+              for x=0,9999 do capture(x,x/10000) end
+            end
+            capture(10000,1)
+            bank[key]=points
           end
         end
         local pts=bank[key]
