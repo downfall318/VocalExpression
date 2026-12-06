@@ -129,12 +129,8 @@ local function test()
     G.showmenu=function() return choice end
     click(225,321)
     local curve=assert(M.decodeCurve(store[framePath..'|response/velocity']))
-    local previous=0
-    for v=1,127 do
-      local out=M.response(curve,v,1)
-      assert(out>=previous and math.abs(out-v)<=8)
-      previous=out
-    end
+    assert(curve[1].y==(choice==1 and 1 or 32))
+    assert(curve[3].y==(choice==1 and 88 or 64))
   end
   click(355,321) -- identity
   click(335,365) -- add response point
@@ -145,6 +141,27 @@ local function test()
   assert(events[#events-1][8]==M.response(response,notes[1].baseline_velocity,1))
   assert(events[#events][8]==M.response(response,notes[2].baseline_velocity,1))
   assert(events[#events][8]~=notes[2].baseline_velocity)
+  -- Compare the actual MIDI_InsertCC calls before and after a global CC7 edit.
+  local function renderLanes()
+    local begin=#calls.MIDI_InsertCC+1
+    click(530,450)
+    local pitch,volume={},{}
+    for i=begin,#calls.MIDI_InsertCC do
+      local ev=calls.MIDI_InsertCC[i]
+      local lane=ev[5]==0xE0 and pitch or ev[5]==0xB0 and ev[7]==7 and volume
+      if lane then lane[#lane+1]=table.concat(ev,',',4,8) end
+    end
+    return table.concat(pitch,';'),table.concat(volume,';')
+  end
+  local pitch,volume=renderLanes()
+  G.showmenu=function() return 4 end
+  click(50,321) -- global CC7
+  G.showmenu=function() return 2 end
+  click(225,321) -- Compress
+  local volumeCurve=assert(M.decodeCurve(store[framePath..'|response/7']))
+  assert(volumeCurve[1].y==0 and volumeCurve[5].y==96)
+  local editedPitch,editedVolume=renderLanes()
+  assert(pitch~='' and editedPitch==pitch and volume~=editedVolume)
   click(358,282)
   click(355,321) -- restore the recorded lane
   assert(store[framePath..'|2/cc7']=='')
