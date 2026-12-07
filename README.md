@@ -34,3 +34,7 @@ Continuous mode builds new gates from accepted voiced gestures, bridges bounded 
 Run `texlua VE_continuous_selftest.lua`. Compare Raw and Continuous first on a simple sustaining synth at matching volume. No automatic RPN or guaranteed legato behavior across new gates.
 
 Continuous uses balanced articulation: guide onsets are checked against nearby acoustic attacks or rapid changes between stable measured pitches. Smooth glides and repeated MIDI notes without attack evidence stay connected. Articulation sensitivity adjusts acoustic thresholds; larger values accept weaker evidence. Interpolated frames are flagged in the report; they are estimates, not measured F0. Use Raw if preserving the original MIDI note attacks is more important.
+
+### Original note structure: Raw and Centered continuity
+
+Raw and Centered retain the source MIDI note gates. Centered now blends per-note tuning corrections across connected boundaries rather than resetting the correction abruptly; the analysis report retains both the original centered deviation and the new centered_render_cents. Both modes bridge short audible F0 holes (up to 100 ms) and hold the last valid bend through unresolved gaps rather than returning to neutral mid-note. Rendered pitch-bend points use explicit sampled shapes, so REAPER does not interpolate across changes of MIDI base note. Re-analyze before testing; old cached reports do not contain the revised centered contour. Instrument attack behavior and MIDI/audio alignment still matter. Run `texlua VE_pitch_selftest.lua`.

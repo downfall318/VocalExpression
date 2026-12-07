@@ -182,18 +182,25 @@ local function frameCents(p,f)
   if not f then return nil end
   local v
   if p.bendMode=='Raw' then v=P.cents(f.accepted_midi,p.n.midi_pitch)
-  else v=f.centered_cents end
+  else v=f.centered_render_cents or f.centered_cents end
   if P.valid(v) then return v end
 end
 local function initialCents(p)
   local n=p.n
   local f=n.frames[1]
   local prev=p.previous
-  if p.bendMode=='Raw' and prev and f and math.abs(p.s-prev.e)<=.001
+  if (p.bendMode=='Raw' or p.bendMode=='Centered') and prev and f and math.abs(p.s-prev.e)<=.001
     and (prev.edit.transpose or 0)==(p.edit.transpose or 0) then
     local a=prev.n.frames[#prev.n.frames]
     if a then
-      local pitch=P.boundary(n.start_sec,prev.n.end_sec,a.project_sec,a.accepted_midi,f.project_sec,f.accepted_midi)
+      local x,y=a.accepted_midi,f.accepted_midi
+      if p.bendMode=='Centered' then
+        local ac=a.centered_render_cents or a.centered_cents
+        local fc=f.centered_render_cents or f.centered_cents
+        x=ac and prev.n.midi_pitch+ac/100 or nil
+        y=fc and n.midi_pitch+fc/100 or nil
+      end
+      local pitch=P.boundary(n.start_sec,prev.n.end_sec,a.project_sec,x,f.project_sec,y)
       if pitch then return P.cents(pitch,n.midi_pitch) end
     end
   end
@@ -206,7 +213,7 @@ function M.originalBends(p,emit)
   if not range or math.abs((p.e-p.s)-(n.end_sec-n.start_sec))>0.000002
     or (edit.bend or 1)~=1 or (edit.vibrato or 1)~=1 then return false end
   if p.bendMode=='Off' then return true end
-  local smooth=newBend()
+  local smooth=newBend(true)
   local function bend(t,cents)
     emit(t,'bend',P.encode(cents,range,p.pitchStats))
   end
@@ -227,7 +234,7 @@ function M.originalBends(p,emit)
 end
 function M.expression(p,emit)
   local original=M.originalBends(p,emit)
-  local smooth=newBend()
+  local smooth=newBend(true)
   local n,edit=p.n,p.edit
   local range=p.bendRange or n.bendRange or 2
   local src,dst=n.end_sec-n.start_sec,p.e-p.s

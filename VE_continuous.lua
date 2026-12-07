@@ -57,7 +57,7 @@ function M.align(frames,guide,origin)
 end
 -- Legato-first: interpolate bounded audible dropouts, not actual silence.
 -- Interpolated frames are estimates, not newly measured pitch.
-function M.bridge(frames,hop,gate)
+function M.bridge(frames,hop,gate,maxGap)
   local count,i=0,1
   while i<=#frames do
     if frames[i].pitch then i=i+1
@@ -65,7 +65,7 @@ function M.bridge(frames,hop,gate)
       local first=i
       while frames[i] and not frames[i].pitch do i=i+1 end
       local a,b=frames[first-1],frames[i]
-      if a and b and a.pitch and b.pitch and (i-first)*hop<=.30001
+      if a and b and a.pitch and b.pitch and (i-first)*hop<=(maxGap or .30)+.00001
         and (a.guided_confidence or a.confidence or 0)>=.78
         and (b.guided_confidence or b.confidence or 0)>=.78
         and abs(b.pitch-a.pitch)<=min(8,max(2.5,60*(b.t-a.t))) and not a.offset then

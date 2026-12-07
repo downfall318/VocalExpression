@@ -3,6 +3,7 @@
 local R=reaper
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local M=dofile(dir..'VE_composition.lua')
+local P=dofile(dir..'VE_pitch.lua')
 -- The inspector supplies its open report when launched as a module.
 local initial=...
 local project=R.EnumProjects(-1,'')
@@ -140,6 +141,7 @@ local function render()
       note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,M.response(responses.velocity,p.edit.velocity,1))
     end
     R.MIDI_Sort(take)
+    P.sampledBends(R,take)
     R.UpdateItemInProject(item)
     R.UpdateArrange()
   end,debug.traceback)

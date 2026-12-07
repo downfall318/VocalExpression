@@ -141,19 +141,23 @@ local function run(config)
       notes,stats=C.segment(frames,guide,hop,br,a0,a1,sourceNotes[1].ch,config.sensitivity or .5)
       check(#notes>0,'Continuous reconstruction found no reliable vocal gestures.')
       reconstruction={alignment=alignment,bridged=bridged,stats=stats,guideCount=#guide}
-    else ref,gate=D.prepare(frames,notes) end
+    else
+      ref,gate=D.prepare(frames,notes)
+      acoustic.events(frames,gate,config.sensitivity or .5,hop)
+      if mode~='off' then C.bridge(frames,hop,gate,.10) end
+    end
     local voiced=0; for _,f in ipairs(frames) do if f.voiced then voiced=voiced+1 end end
     check(voiced>0,'No reliable voiced pitch found. Check the original vocal, solo/mute state and signal level.')
     D.analyze_notes(notes,frames,hop,gate)
     local segments=E.analyze(frames,hop,gate,ref); E.note_features(notes); T.analyze(notes,hop,release,tail,gate)
-    if not continuous then acoustic.events(frames,gate,config.sensitivity or .5,hop) end
     acoustic.score(notes,frames,hop)
+    P.centerConnected(notes)
     for _,f in ipairs(frames) do f.controls=E.controls(f,ref,dr,profile,cc,env) end
     local pitchStats={}
     if mode~='off' then
       for _,n in ipairs(notes) do
         for _,f in ipairs(n.frames) do
-          local cents=mode=='raw' and P.cents(f.pitch,n.pitch) or f.centered_cents
+          local cents=mode=='raw' and P.cents(f.pitch,n.pitch) or (f.centered_render_cents or f.centered_cents)
           if P.valid(cents) then P.encode(cents,br,pitchStats) end
         end
       end
@@ -174,8 +178,8 @@ local function run(config)
     local function row(f,t) local s={}; for i=1,t.n do local v=t[i]; s[i]=type(v)=='number' and number(v) or (v or '') end; assert(f:write(table.concat(s,',')..'\n')) end
     local function pack(...) return table.pack(...) end
     write(framepath,function(f)
-      f:write('project_sec,relative_sec,project_qn,rms,dbfs,peak,zero_cross_fraction,f0_hz,pitch_confidence,voiced,raw_midi,accepted_midi,isolated_outlier,note_index,raw_cents_vs_midi,centered_cents,relative_db,guided_f0_hz,guided_confidence,tracker_changed,accepted_cents_vs_midi,candidate_count,amplitude_active,dynamics_segment,fast_dbfs,macro_dbfs,micro_db,attack_slope_db_per_sec,transient_db,render_cc1,render_cc11,render_selected_cc,spectral_flux,centroid_hz,hnr_db,low_power,mid_power,high_power,acoustic_onset,acoustic_offset,consonant_score,rearticulation_event,render_cc7,interpolated_pitch\n')
-      for _,x in ipairs(frames) do row(f,pack(x.t,x.t-a0,R.TimeMap2_timeToQN(project,x.t),x.rms,x.db,x.peak,x.zcr,x.hz,x.confidence,x.voiced and 1 or 0,x.rawmidi,x.pitch,x.outlier and 1 or 0,x.note,x.raw_cents,x.centered_cents,x.db-ref,x.guided_hz,x.guided_confidence,x.tracker_changed and 1 or 0,x.pitch and x.note and 100*(x.pitch-notes[x.note].pitch) or nil,#(x.candidates or {}),x.active and 1 or 0,x.segment,x.fast_db,x.macro_db,x.micro_db,x.attack_slope,x.transient_db,x.controls[1],x.controls[11],not multi and x.controls[cc] or nil,x.flux,x.centroid,x.hnr,string.format("%.9g",x.low_power),string.format("%.9g",x.mid_power),string.format("%.9g",x.high_power),x.onset and 1 or 0,x.offset and 1 or 0,x.consonant,x.reAttack and 1 or 0,x.controls[7],x.interpolated and 1 or 0)) end
+      f:write('project_sec,relative_sec,project_qn,rms,dbfs,peak,zero_cross_fraction,f0_hz,pitch_confidence,voiced,raw_midi,accepted_midi,isolated_outlier,note_index,raw_cents_vs_midi,centered_cents,relative_db,guided_f0_hz,guided_confidence,tracker_changed,accepted_cents_vs_midi,candidate_count,amplitude_active,dynamics_segment,fast_dbfs,macro_dbfs,micro_db,attack_slope_db_per_sec,transient_db,render_cc1,render_cc11,render_selected_cc,spectral_flux,centroid_hz,hnr_db,low_power,mid_power,high_power,acoustic_onset,acoustic_offset,consonant_score,rearticulation_event,render_cc7,interpolated_pitch,centered_render_cents\n')
+      for _,x in ipairs(frames) do row(f,pack(x.t,x.t-a0,R.TimeMap2_timeToQN(project,x.t),x.rms,x.db,x.peak,x.zcr,x.hz,x.confidence,x.voiced and 1 or 0,x.rawmidi,x.pitch,x.outlier and 1 or 0,x.note,x.raw_cents,x.centered_cents,x.db-ref,x.guided_hz,x.guided_confidence,x.tracker_changed and 1 or 0,x.pitch and x.note and 100*(x.pitch-notes[x.note].pitch) or nil,#(x.candidates or {}),x.active and 1 or 0,x.segment,x.fast_db,x.macro_db,x.micro_db,x.attack_slope,x.transient_db,x.controls[1],x.controls[11],not multi and x.controls[cc] or nil,x.flux,x.centroid,x.hnr,string.format("%.9g",x.low_power),string.format("%.9g",x.mid_power),string.format("%.9g",x.high_power),x.onset and 1 or 0,x.offset and 1 or 0,x.consonant,x.reAttack and 1 or 0,x.controls[7],x.interpolated and 1 or 0,x.centered_render_cents)) end
     end)
     write(notepath,function(f)
       f:write('note_index,start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,median_sung_midi,median_offset_cents,voiced_fraction,first_voiced_sec,last_voiced_sec,level_p75_dbfs,attack_peak_dbfs,attack_rise_ms,vibrato_hz,vibrato_half_depth_cents,vibrato_fit_score,vibrato_span_sec,gap_from_previous_sec,boundary_voiced_fraction,transition_candidate,amplitude_active_fraction,macro_mean_dbfs,micro_span_db,attack_slope_peak_db_per_sec,attack_transient_peak_db,observed_decay_drop_db,observed_decay_span_sec,observed_decay_rate_db_per_sec,release_candidate_sec,render_end_sec,acoustic_onset_sec,acoustic_offset_sec,consonant_score,legato_score,staccato_score,marcato_score,portamento_score,rearticulation_score,vibrato_cos_cents,vibrato_sin_cents,vibrato_origin_sec,vibrato_start_sec,vibrato_end_sec,source_channel,selected_cc\n')
@@ -216,18 +220,25 @@ local function run(config)
       local init=n.frames[1]; local initdb=init and init.db or ref-dr
       local initial=init and init.controls or E.controls({db=initdb},ref,dr,profile,cc,env)
       for k,val in pairs(initial) do send(n.s,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,n.s end
-      local smooth=newBend()
+      local smooth=newBend(true)
       local function safe_cents(f)
         if not f or not P.valid(f.pitch) then return nil end
-        local v=mode=='raw' and P.cents(f.pitch,n.pitch) or f.centered_cents
+        local v=mode=='raw' and P.cents(f.pitch,n.pitch) or (f.centered_render_cents or f.centered_cents)
         if P.valid(v) then return v end
       end
       if mode~='off' then
         local cents=safe_cents(init)
         local prev=notes[i-1]
         local last=prev and prev.frames[#prev.frames]
-        if mode=='raw' and last and init then
-          local boundary=P.boundary(n.s,prev.render_end,last.t,last.pitch,init.t,init.pitch)
+        if last and init then
+          local a,b=last.pitch,init.pitch
+          if mode=='centered' then
+            local x=last.centered_render_cents or last.centered_cents
+            local y=init.centered_render_cents or init.centered_cents
+            a=x and prev.pitch+x/100 or nil
+            b=y and n.pitch+y/100 or nil
+          end
+          local boundary=P.boundary(n.s,prev.render_end,last.t,a,init.t,b)
           cents=P.cents(boundary,n.pitch) or cents
         end
         local b=smooth(n.s,cents); bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s
@@ -244,7 +255,7 @@ local function run(config)
       check(R.MIDI_InsertNote(take,false,false,ppq(n.s),ppq(n.render_end),n.ch,n.pitch,vel,true),'MIDI note insert failed.')
       if mode~='off' and (not notes[i+1] or notes[i+1].s>n.render_end+0.002) then bend(n.render_end+0.001,n.ch,0) end
     end
-    R.MIDI_Sort(take); R.UpdateItemInProject(item); R.Undo_EndBlock2(project,'VE: create expressive MIDI',-1); undo_open=false; output_track=nil
+    R.MIDI_Sort(take); P.sampledBends(R,take); R.UpdateItemInProject(item); R.Undo_EndBlock2(project,'VE: create expressive MIDI',-1); undo_open=false; output_track=nil
     R.UpdateArrange(); R.MB('Created expressive MIDI on a new track.\n\nFrame report:\n'..framepath..'\n\nNote report:\n'..notepath..'\n\nOpen VE_Expression_Inspector.lua to inspect these reports.','Vocal Expression',0)
   end
   local function step()
