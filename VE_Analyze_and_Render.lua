@@ -7,6 +7,7 @@ local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local D=dofile(dir..'VE_core.lua'); local E=dofile(dir..'VE_dynamics.lua'); local profiles=dofile(dir..'VE_profiles.lua'); local T=dofile(dir..'VE_decay.lua')
 local acoustic=dofile(dir..'VE_acoustics.lua')
 local newBend=dofile(dir..'VE_bend.lua')
+local P=dofile(dir..'VE_pitch.lua')
 local function fail(s) R.MB(s,'Vocal Expression',0) end
 local function check(ok,s) if not ok then error(s,0) end end
 local function pos(i) return R.GetMediaItemInfo_Value(i,'D_POSITION') end
@@ -132,6 +133,16 @@ local function run(config)
     acoustic.events(frames,gate,config.sensitivity or .5,hop)
     acoustic.score(notes,frames,hop)
     for _,f in ipairs(frames) do f.controls=E.controls(f,ref,dr,profile,cc,env) end
+    local pitchStats={}
+    if mode~='off' then
+      for _,n in ipairs(notes) do
+        for _,f in ipairs(n.frames) do
+          local cents=mode=='raw' and P.cents(f.pitch,n.pitch) or f.centered_cents
+          if P.valid(cents) then P.encode(cents,br,pitchStats) end
+        end
+      end
+    end
+    local rangeWarning=(pitchStats.clipped or 0)>0 and string.format('\nWARNING: %d pitch frames exceed +/- %d semitones (peak %.2f semitones); bends will saturate. Increase the range in VE and the instrument.',pitchStats.clipped,br,pitchStats.peak/100) or ''
     -- Reports are independent of interpretation, and preserve raw pitch even when bend output is disabled.
     local report_dir=R.GetResourcePath()..'/VocalExpressionReports'; R.RecursiveCreateDirectory(report_dir,0)
     local stem=report_dir..'/VE_'..os.date('%Y%m%d_%H%M%S')..'_'..math.floor(R.time_precise()*1000)%1000000
@@ -150,11 +161,12 @@ local function run(config)
       for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score,v.cos_coeff,v.sin_coeff,v.origin,v.first,v.last,n.ch,cc)) end
     end)
     write(stem..'_metadata.txt',function(f)
+      f:write('Pitch reconstruction: dev; peak absolute cents: ',pitchStats.peak or 0,'\nOut-of-range pitch frames: ',pitchStats.clipped or 0,'\n')
       f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')
       f:write('Vocal Expression v0.4\nSource: ', R.GetMediaSourceFileName(src,''),'\nAudio item start/end sec: ',a0,' / ',a1,'\nSample rate: ',sr,'\nHop seconds: ',hop,'\nPitch window samples: ',win,'\nReference dBFS (voiced p95): ',ref,'\nGate dBFS: ',gate,'\nProfile: ',name,'\nCC: ',cc,'\nBend mode/range: ',mode,' / ',br,'\nVelocity blend: ',vb,'\nDynamic range dB: ',dr,'\nEnvelope mode: ',env,'\nEnvelope sigma fast/slow seconds: 0.025 / 0.150\nDynamics segments: ',segments,'\nDual CC11 neutral: 100; sensitivity: 2.5 units/dB; min/max 55/127\nRelease mode: ',release,'\nRing extra gate ms: ',tail,'\n')
     end)
     R.SetExtState('VocalExpression','last_frames',framepath,true)
-    local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir),'Vocal Expression',4)
+    local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir)..rangeWarning,'Vocal Expression',4)
     if ans~=6 then cleanup(); return end
     unchanged()
     cleanup()
@@ -169,7 +181,7 @@ local function run(config)
     local function ppq(t) return R.MIDI_GetPPQPosFromProjTime(take,t) end
     local function send(t,kind,ch,a,b) check(R.MIDI_InsertCC(take,false,false,ppq(t),kind,ch,a,b),'MIDI controller insert failed.') end
     local function bend(t,ch,cents)
-      local v=math.floor(D.clamp(8192+cents/(100*br)*8192,0,16383)+0.5); send(t,0xE0,ch,v%128,math.floor(v/128))
+      local v=P.encode(cents,br); send(t,0xE0,ch,v%128,math.floor(v/128))
     end
     for i,n in ipairs(notes) do
       local vel=n.vel
@@ -181,11 +193,20 @@ local function run(config)
       for k,val in pairs(initial) do send(n.s,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,n.s end
       local smooth=newBend()
       local function safe_cents(f)
-        if not f or not f.pitch then return nil end
-        local v=mode=='raw' and (100*(f.pitch-n.pitch)) or f.centered_cents
-        if v and math.abs(v)<=math.min(350,100*br) then return v end
+        if not f or not P.valid(f.pitch) then return nil end
+        local v=mode=='raw' and P.cents(f.pitch,n.pitch) or f.centered_cents
+        if P.valid(v) then return v end
       end
-      if mode~='off' then local b=smooth(n.s,safe_cents(init)); bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s end
+      if mode~='off' then
+        local cents=safe_cents(init)
+        local prev=notes[i-1]
+        local last=prev and prev.frames[#prev.frames]
+        if mode=='raw' and last and init then
+          local boundary=P.boundary(n.s,prev.render_end,last.t,last.pitch,init.t,init.pitch)
+          cents=P.cents(boundary,n.pitch) or cents
+        end
+        local b=smooth(n.s,cents); bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s
+      end
       for _,f in ipairs(n.frames) do
         if f.t>n.s+0.0001 and f.t<n.render_end then
           for k,val in pairs(f.controls) do if lastcc[k]==nil or math.abs(val-lastcc[k])>=2 or (val~=lastcc[k] and f.t-lastcc_t[k]>=0.05) then send(f.t,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,f.t end end

@@ -57,6 +57,32 @@ local function test()
     p.bendMode='Off'
     assert(#collect()==0)
   end
+  -- Wide bends saturate, rather than disappearing, and Raw mode maintains
+  -- absolute pitch when a new base note begins. Cover cached and edited paths.
+  do
+    local P=dofile(dir..'VE_pitch.lua')
+    local stats={}
+    assert(P.encode(600,12,stats)==12288 and P.encode(-600,12,stats)==4096)
+    assert(P.encode(600,2,stats)==16383 and P.encode(-600,2,stats)==0 and stats.clipped==2)
+    assert(P.encode(0,12)==8192 and P.boundary(1,.98,.99,64,1.01,65)==nil)
+    local a={start_sec=0,end_sec=1,start_qn=0,end_qn=1,midi_pitch=60,bendRange=12,
+      frames={{project_sec=.98,accepted_midi=65},{project_sec=.99,accepted_midi=65.5}}}
+    local b={start_sec=1,end_sec=2,start_qn=1,end_qn=2,midi_pitch=72,bendRange=12,
+      frames={{project_sec=1.01,accepted_midi=66.5},{project_sec=1.02,accepted_midi=67}}}
+    local plans=M.plan({a,b},{},function(q) return q end,0)
+    for _,q in ipairs(plans) do q.bendMode='Raw' end
+    local function first(q)
+      local v
+      M.expression(q,function(_,k,value) if k=='bend' and not v then v=value end end)
+      return v
+    end
+    assert(first(plans[1])==P.encode(500,12))
+    assert(first(plans[2])==P.encode(-600,12))
+    plans[2].edit.bend=.5
+    assert(first(plans[2])==P.encode(-300,12))
+    plans[2].edit.bend=1; plans[2].bendRange=2; plans[2].pitchStats={}
+    assert(first(plans[2])==0 and plans[2].pitchStats.clipped>0)
+  end
   -- A reused channel needs a literal reset even with a global response.
   local empty=plan[2]
   empty.responses={[7]=M.points({32,96})}

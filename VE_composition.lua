@@ -1,6 +1,7 @@
 -- Cached expression model. All times are seconds except explicitly named QN fields.
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])') or './'
 local newBend=dofile(dir..'VE_bend.lua')
+local P=dofile(dir..'VE_pitch.lua')
 local M={}
 local function clamp(v,a,b) return math.max(a,math.min(b,v)) end
 local function fields(s)
@@ -117,7 +118,7 @@ function M.plan(notes,edits,time,tail,keyswitch)
     end
     assert(channel,'More than 16 simultaneous gates. Reduce resonance.')
     occupied[channel]=e+tail
-    plan[i]={s=s,e=e,finish=e+tail,ch=channel,n=n,edit=edit,setup=setup,key=key}
+    plan[i]={s=s,e=e,finish=e+tail,ch=channel,n=n,edit=edit,setup=setup,key=key,previous=plan[i-1]}
   end
   return plan
 end
@@ -174,28 +175,47 @@ function M.controller(n,f,cc,curve,u)
   if cc==11 then return f.render_cc11 end
   if cc==7 then return f.render_cc7 end
 end
+-- Raw mode always measures from the original MIDI note; deliberate transpose
+-- edits transpose the entire reconstructed contour, not just its anchor.
+local function frameCents(p,f)
+  if not f then return nil end
+  local v
+  if p.bendMode=='Raw' then v=P.cents(f.accepted_midi,p.n.midi_pitch)
+  else v=f.centered_cents end
+  if P.valid(v) then return v end
+end
+local function initialCents(p)
+  local n=p.n
+  local f=n.frames[1]
+  local prev=p.previous
+  if p.bendMode=='Raw' and prev and f and math.abs(p.s-prev.e)<=.001
+    and (prev.edit.transpose or 0)==(p.edit.transpose or 0) then
+    local a=prev.n.frames[#prev.n.frames]
+    if a then
+      local pitch=P.boundary(n.start_sec,prev.n.end_sec,a.project_sec,a.accepted_midi,f.project_sec,f.accepted_midi)
+      if pitch then return P.cents(pitch,n.midi_pitch) end
+    end
+  end
+  return frameCents(p,f)
+end
 -- Preserve the actual analysis frame timing and pitch when pitch is unedited.
 function M.originalBends(p,emit)
   local n,edit=p.n,p.edit
-  local range=n.bendRange
+  local range=p.bendRange or n.bendRange
   if not range or math.abs((p.e-p.s)-(n.end_sec-n.start_sec))>0.000002
     or (edit.bend or 1)~=1 or (edit.vibrato or 1)~=1 then return false end
   if p.bendMode=='Off' then return true end
   local smooth=newBend()
-  local function safe(f)
-    local cents=f and f.accepted_midi and (p.bendMode=='Raw' and 100*(f.accepted_midi-n.midi_pitch) or f.centered_cents)
-    if cents and math.abs(cents)<=math.min(350,100*range) then return cents end
-  end
   local function bend(t,cents)
-    emit(t,'bend',clamp(math.floor(8192+cents/(100*range)*8192+.5),0,16383))
+    emit(t,'bend',P.encode(cents,range,p.pitchStats))
   end
-  local last=smooth(p.s,safe(n.frames[1]))
+  local last=smooth(p.s,initialCents(p))
   local lastTime=p.s
   bend(p.s,last)
   for _,f in ipairs(n.frames) do
     local t=p.s+(f.project_sec-n.start_sec)
     if t>p.s+.0001 and t<p.finish then
-      local v=smooth(t,safe(f))
+      local v=smooth(t,frameCents(p,f))
       if (v==0 and last~=0) or math.abs(v-last)>=3 or (math.abs(v-last)>.5 and t-lastTime>=.05) then
         bend(t,v)
         last,lastTime=v,t
@@ -208,7 +228,7 @@ function M.expression(p,emit)
   local original=M.originalBends(p,emit)
   local smooth=newBend()
   local n,edit=p.n,p.edit
-  local range=n.bendRange or 2
+  local range=p.bendRange or n.bendRange or 2
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
   local j,last=1,{}
   local entry=0
@@ -239,12 +259,10 @@ function M.expression(p,emit)
     if f and n.selected_cc and n.selected_cc>0 and n.selected_cc~=1 and n.selected_cc~=7 and n.selected_cc~=11 then
       send(n.selected_cc,f.render_selected_cc)
     end
-    local pitch=f and f.centered_cents
-    if p.bendMode=='Raw' then
-      pitch=f and f.accepted_midi and 100*(f.accepted_midi-n.midi_pitch)
-    end
+    local pitch=frameCents(p,f)
+    if k==0 then pitch=initialCents(p) end
     local cents
-    if not original and p.bendMode~='Off' and pitch and math.abs(pitch)<=math.min(350,100*range) then
+    if not original and p.bendMode~='Off' and P.valid(pitch) then
       local fitted=M.vibrato(n,f.project_sec)
       local replacement=0
       if n.vibrato_start_sec and t>=n.vibrato_start_sec and t<=n.vibrato_end_sec then
@@ -256,7 +274,7 @@ function M.expression(p,emit)
     end
     if not original and p.bendMode~='Off' then
       cents=smooth(p.s+elapsed,cents)
-      send('bend',clamp(math.floor(8192+8192*cents/(100*range)+.5),0,16383))
+      send('bend',P.encode(cents,range,p.pitchStats))
     end
   end
 end

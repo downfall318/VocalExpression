@@ -7,7 +7,7 @@ local M=dofile(dir..'VE_composition.lua')
 local initial=...
 local project=R.EnumProjects(-1,'')
 local path,notes,index,edits,tail
-local bendMode,profileSlot,responses
+local bendMode,profileSlot,responses,bendRange
 local slots={'Track mapping','Library A','Library B','Library C','Library D'}
 local section='VocalExpressionComposer'
 local labels={'auto','sustain',table.unpack(M.labels)}
@@ -27,6 +27,8 @@ local function load(p)
   path,notes,index,edits=p,result,1,{}
   bendMode=get('bendMode')
   if bendMode~='Raw' and bendMode~='Off' and bendMode~='Centered' then bendMode=analysis.bendMode or 'Centered' end
+  bendRange=tonumber(get('bendRange')) or analysis.bendRange or 2
+  bendRange=math.max(1,math.min(24,math.floor(bendRange+.5)))
   profileSlot=get('profileSlot')
   if profileSlot=='' then profileSlot=slots[1] end
   tail=math.max(0,math.min(2,tonumber(get('tail')) or 0))
@@ -95,10 +97,11 @@ local function render()
   local plan=M.plan(notes,edits,function(q) return R.TimeMap2_QNToTime(project,q) end,tail,function(n,edit)
     return mapped(dest,articulation(n,edit))
   end)
+  local pitchStats={}
   local start,finish=plan[1].setup,plan[1].finish
   for _,p in ipairs(plan) do
     p.responses=responses
-    p.bendMode=bendMode
+    p.bendMode=bendMode; p.bendRange=bendRange; p.pitchStats=pitchStats
     finish=math.max(finish,p.finish)
     local key=p.key
     if key then assert(key~=p.n.midi_pitch+p.edit.transpose,'Keyswitch collides with a played pitch.') end
@@ -143,6 +146,9 @@ local function render()
   if not ok and track then R.DeleteTrack(track) end
   R.Undo_EndBlock2(project,ok and 'VE: render cached composition' or 'VE: cancel composition',-1)
   assert(ok,err)
+  if (pitchStats.clipped or 0)>0 then
+    R.MB(string.format('%d bend events exceeded +/- %d semitones (peak %.2f semitones) and were saturated. Increase the range in both VE and the instrument.',pitchStats.clipped,bendRange,pitchStats.peak/100),'Vocal Expression: pitch range',0)
+  end
 end
 local function open()
   local hit,previous={},false
@@ -385,6 +391,10 @@ local function open()
       button(197,y+70,170,'Extra gate: '..math.floor(tail*1000+.5)..' ms',function()
         tail=(menu({0,50,100,250,500,1000,2000},tail*1000) or tail*1000)/1000; set('tail',tostring(tail))
       end)
+      button(375,y+70,150,'Range: +/- '..bendRange,function()
+        local ranges={}; for i=1,24 do ranges[i]=i end
+        bendRange=menu(ranges,bendRange) or bendRange; set('bendRange',tostring(bendRange))
+      end)
       if dest then
         button(26,y+122,145,mapArt,function() mapArt=menu({'sustain',table.unpack(M.labels)},mapArt) or mapArt end)
       local key=mapped(dest,mapArt)
@@ -408,7 +418,7 @@ local function open()
         text(26,y+103,'Keyswitch mapping',soft,13)
       else text(26,y+122,'Select an instrument track in REAPER to configure keyswitches.',soft) end
     end
-    text(16,h-42,tab=='Global' and 'All notes: click to add a point, drag to reshape.' or tab=='Curves' and 'Note time: click to add a point, drag to reshape.' or tab=='Note' and 'Click a note to edit its expression.' or 'Use +/-2 semitone bends and per-channel expression.',soft,14)
+    text(16,h-42,tab=='Global' and 'All notes: click to add a point, drag to reshape.' or tab=='Curves' and 'Note time: click to add a point, drag to reshape.' or tab=='Note' and 'Click a note to edit its expression.' or ('Match instrument bend range to +/- '..bendRange..' semitones.'),soft,14)
     button(w-199,h-49,183,'Render new MIDI take',render,true)
   end
   gfx.init('Vocal Expression Composer',840,590)

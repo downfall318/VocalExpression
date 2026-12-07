@@ -57,6 +57,16 @@ local glide={}; for i=0,39 do local a=c(220*2^(2*i/39/12),.96); glide[#glide+1]=
 D.prepare(glide,{{s=0,e=.2,pitch=57},{s=.2,e=.4,pitch=59}})
 for _,f in ipairs(glide) do assert(f.pitch and math.abs(f.pitch-f.rawmidi)<1e-8) end
 print('Guided tracker: preserves evidence-backed two-semitone glide')
+-- A continuous high-confidence excursion far beyond the MIDI anchor can be
+-- recovered; isolated remote pitches remain rejected by the earlier test.
+local wide={}
+for i=0,59 do
+  local a=c(220*2^(8*i/59/12),.99)
+  wide[#wide+1]={t=i*.01,db=-20,hz=a.hz,rawmidi=a.pitch,confidence=a.q,candidates={a}}
+end
+D.prepare(wide,{{s=0,e=.6,pitch=57}})
+for _,f in ipairs(wide) do assert(f.pitch and math.abs(f.pitch-f.rawmidi)<1e-8,'wide glide lost') end
+print('Guided tracker: preserves continuous eight-semitone glide')
 print('All DSP self-tests passed.')
 local E=dofile(dir..'VE_dynamics.lua')
 local env={}; for i=0,199 do local t=i*.01; env[#env+1]={t=t,db=-24+5*math.sin(2*math.pi*.5*t)+2*math.sin(2*math.pi*8*t)} end
