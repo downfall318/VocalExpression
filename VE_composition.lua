@@ -38,6 +38,7 @@ function M.load(path)
   local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
   if meta then
     for line in meta:lines() do
+      if line=='Reconstruction: continuous' then settings.reconstruction='continuous' end
       local cc=tonumber(line:match('^CC:%s*(%d+)'))
       if cc then settings.cc=cc end
       local mode,range=line:match('^Bend mode/range:%s*(%a+)%s*/%s*(%d+)')

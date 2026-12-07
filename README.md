@@ -24,3 +24,11 @@ Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Tr
 - Manually match the destination's pitch bend sensitivity. No automatic RPN messages are sent. Not all orchestral patches support large bends or smooth note retriggers.
 - Test with a plain sustaining synth before orchestral patches: sing a steady note, then a slow 2-, 5-, and 8-semitone glide. Use a deliberately long single MIDI anchor and then a split MIDI transcription. Compare analyzer and Composer output, with CC disabled where possible. Repeat with range +/-2 to verify the warning and saturation rather than a snap to center.
 - Run `lua VE_selftest.lua` and `lua VE_composition_selftest.lua` (Lua 5.3+ or texlua) for regression checks. Real REAPER/VST playback still needs listening tests.
+
+### Experimental Continuous (audio-led) mode
+
+Choose **Continuous (audio-led)** in Pitch expression. Select the same solo vocal and guide MIDI; minor overlaps and timing differences are accepted. Use Natural release and a matching +/-12 semitone instrument range. VE estimates a global guide-only offset/scale (within +/-1 second and +/-10%); it uses the correction only when pitch agreement improves substantially. Original items are never moved.
+
+Continuous mode builds new gates from accepted voiced gestures, bridges short audible pitch gaps (up to 50 ms), splits on supported reattacks, abrupt pitch changes or bend-range limits, and chooses a minimax integer MIDI anchor. The guide supplies velocity and a soft pitch prior. Audio beyond the last guide note can be reconstructed. This is not a score-transcription mode: a long legato melody may become one note with extensive bends. Composer loads the reconstructed notes in Raw mode; changing range there rescales bends but does not rebuild anchors, so re-analyze for a different range. Inspect metadata for alignment, note counts, interpolation and split diagnostics.
+
+Run `texlua VE_continuous_selftest.lua`. Compare Raw and Continuous first on a simple sustaining synth at matching volume. No automatic RPN or guaranteed legato behavior across new gates.

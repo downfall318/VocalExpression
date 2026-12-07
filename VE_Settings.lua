@@ -7,7 +7,7 @@ function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,e
 function M.normalize(s)
   local d=M.defaults(); s=s or {}
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
-  d.cc=num(s.cc,-1,119,d.cc,1); d.mode=enum(s.mode,{'off','centered','raw'},d.mode)
+  d.cc=num(s.cc,-1,119,d.cc,1); d.mode=enum(s.mode,{'off','centered','raw','continuous'},d.mode)
   d.br=num(s.br,1,24,d.br,1); d.vb=tonumber(s.vb)==-1 and -1 or num(s.vb,0,1,d.vb,.01)
   d.dr=num(s.dr,12,72,d.dr,1); d.env=enum(s.env,{'legacy','fast','macro','dual','triple'},d.env)
   d.release=enum(s.release,{'natural','infer','ring'},d.release); d.tail=num(s.tail,0,10000,d.tail,1)
@@ -75,7 +75,7 @@ function M.open(R,g,profiles,summary,on_accept)
     text(34,248,'Dynamic range',active and palette.text or palette.dim); slider(160,246,420,s.dr,12,72,1,active,function(v) s.dr=v end); text(600,248,s.dr..' dB',active and palette.text or palette.dim)
     hint(271,ring and 'Ring mode disables continuous CC and pitch bend.' or e.env=='triple' and 'CC1 broad intensity, CC11 relative detail, CC7 fast vocal level.' or dual and 'Dual mapping is fixed: CC1 broad intensity, CC11 relative detail.' or (cc==0 and 'Continuous controllers are off; note velocity can still be mapped.' or 'Larger range preserves more quiet detail. Confirm the library supports the selected CC.'))
     panel(296,89,'3  Pitch expression')
-    for i,p in ipairs({{'off','Off'},{'centered','Centered (correct tuning)'},{'raw','Raw vocal pitch'}}) do radio(34+(i-1)*251,329,244,p[2],e.mode==p[1],not ring,function() s.mode=p[1] end) end
+    for i,p in ipairs({{'off','Off'},{'centered','Centered'},{'raw','Raw vocal pitch'},{'continuous','Continuous (audio-led)'}}) do radio(34+(i-1)*192,329,190,p[2],e.mode==p[1],not ring,function() s.mode=p[1] end) end
     local bend=e.mode~='off'; text(34,357,'Bend range',bend and palette.text or palette.dim); slider(160,355,420,s.br,1,24,1,bend,function(v) s.br=v end); text(600,357,'+/- '..s.br..' semitones',bend and palette.text or palette.dim)
     panel(394,82,'4  Note attack / velocity')
     radio(34,429,172,'Profile default',s.vb==-1,true,function() s.vb=-1 end); radio(209,429,155,'Custom blend',s.vb~=-1,true,function() s.vb=s.manual_vb end)
