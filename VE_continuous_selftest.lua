@@ -55,3 +55,22 @@ for i=31,65 do unknown[i].pitch=nil end
 assert(C.bridge(unknown,.01,-60)==0)
 assert(#C.segment(unknown,guide,.01,12,0,1,0)==2)
 print('Legato: long audible dropout, weak attack, pitch jump, silence and unknown gap passed.')
+
+-- Genuine discrete notes should not be flattened into one giant bend.
+local discrete={}
+local melody={{s=0,e=.3,pitch=60,vel=80,ch=0},{s=.3,e=.6,pitch=64,vel=80,ch=0},{s=.6,e=.9,pitch=64,vel=80,ch=0}}
+for i=0,89 do discrete[#discrete+1]=frame(i*.01,i<30 and 60 or 64) end
+discrete[61].reAttack=true; discrete[61].consonant=.3
+for i=56,60 do discrete[i].db=-31 end
+local articulated,s=C.segment(discrete,melody,.01,12,0,.9,0,.5)
+assert(#articulated==3 and s.guideSplits>=1 and s.attackSplits>=1)
+assert(math.abs(articulated[2].s-.3)<=.04 and math.abs(articulated[3].s-.6)<=.04)
+-- A smooth glide through the same guide pitches does not become steps.
+local glide={}
+for i=0,89 do glide[#glide+1]=frame(i*.01,60+4*i/89) end
+assert(#C.segment(glide,melody,.01,12,0,.9,0,.5)==1)
+-- Repeated guide pitch alone is not evidence of rearticulation.
+local held={}
+for i=0,89 do held[#held+1]=frame(i*.01,64) end
+assert(#C.segment(held,melody,.01,12,0,.9,0,.5)==1)
+print('Balanced articulation: distinct pitches, repeated attacks, smooth glides and false guide boundaries passed.')

@@ -138,7 +138,7 @@ local function run(config)
       acoustic.events(frames,gate,config.sensitivity or .5,hop)
       local bridged=C.bridge(frames,hop,gate)
       local stats
-      notes,stats=C.segment(frames,guide,hop,br,a0,a1,sourceNotes[1].ch)
+      notes,stats=C.segment(frames,guide,hop,br,a0,a1,sourceNotes[1].ch,config.sensitivity or .5)
       check(#notes>0,'Continuous reconstruction found no reliable vocal gestures.')
       reconstruction={alignment=alignment,bridged=bridged,stats=stats,guideCount=#guide}
     else ref,gate=D.prepare(frames,notes) end
@@ -184,7 +184,7 @@ local function run(config)
     write(stem..'_metadata.txt',function(f)
       if reconstruction then
         local a,s=reconstruction.alignment,reconstruction.stats
-        f:write('Reconstruction: continuous\nSource notes: ',#sourceNotes,'\nClean guide notes: ',reconstruction.guideCount,'\nGesture notes: ',#notes,'\nInterpolated pitch frames: ',reconstruction.bridged,'\nGuide estimated offset seconds: ',a.offset,'\nGuide estimated time scale: ',a.scale,'\nGuide correction applied: ',tostring(a.applied),'\nGuide score before/after: ',a.baseline,' / ',a.score,'\nGuide coverage before/after: ',a.baselineCoverage,' / ',a.coverage,'\nRange/attack/jump splits: ',s.rangeSplits,' / ',s.attackSplits,' / ',s.jumpSplits,'\nDropped short frames: ',s.dropped,'\nUnguided gestures: ',s.unguided,'\n')
+        f:write('Reconstruction: continuous\nSource notes: ',#sourceNotes,'\nClean guide notes: ',reconstruction.guideCount,'\nGesture notes: ',#notes,'\nInterpolated pitch frames: ',reconstruction.bridged,'\nGuide estimated offset seconds: ',a.offset,'\nGuide estimated time scale: ',a.scale,'\nGuide correction applied: ',tostring(a.applied),'\nGuide score before/after: ',a.baseline,' / ',a.score,'\nGuide coverage before/after: ',a.baselineCoverage,' / ',a.coverage,'\nRange/acoustic/guide splits: ',s.rangeSplits,' / ',s.attackSplits,' / ',s.guideSplits,'\nDropped short frames: ',s.dropped,'\nUnguided gestures: ',s.unguided,'\n')
       end
       f:write('Pitch reconstruction: dev; peak absolute cents: ',pitchStats.peak or 0,'\nOut-of-range pitch frames: ',pitchStats.clipped or 0,'\n')
       f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')
