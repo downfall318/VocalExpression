@@ -98,7 +98,7 @@ function M.segment(frames,guide,hop,range,a0,a1,channel)
   local first,last,lo,hi
   local function finish()
     if not first then return end
-    local s,e=max(a0,frames[first].t),min(a1,frames[last].t+hop)
+    local s,e=max(a0,frames[first].t),min(a1,frames[last].t+hop,frames[last+1] and frames[last+1].t or math.huge)
     if e-s>=.01999 then
       local chosen,overlap=nil,0
       for _,n in ipairs(guide) do
