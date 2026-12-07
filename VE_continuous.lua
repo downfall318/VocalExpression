@@ -55,7 +55,8 @@ function M.align(frames,guide,origin)
   end
   return corrected,best
 end
--- Interpolate only bounded, short, audible, pitch-compatible holes.
+-- Legato-first: interpolate bounded audible dropouts, not actual silence.
+-- Interpolated frames are estimates, not newly measured pitch.
 function M.bridge(frames,hop,gate)
   local count,i=0,1
   while i<=#frames do
@@ -64,12 +65,12 @@ function M.bridge(frames,hop,gate)
       local first=i
       while frames[i] and not frames[i].pitch do i=i+1 end
       local a,b=frames[first-1],frames[i]
-      if a and b and a.pitch and b.pitch and (i-first)*hop<=.05001
-        and (a.guided_confidence or a.confidence or 0)>=.82
-        and (b.guided_confidence or b.confidence or 0)>=.82
-        and abs(b.pitch-a.pitch)<=max(.8,.35*(i-first+1)) and not b.reAttack and not a.offset then
+      if a and b and a.pitch and b.pitch and (i-first)*hop<=.30001
+        and (a.guided_confidence or a.confidence or 0)>=.78
+        and (b.guided_confidence or b.confidence or 0)>=.78
+        and abs(b.pitch-a.pitch)<=min(8,max(2.5,60*(b.t-a.t))) and not a.offset then
         local ok=true
-        for j=first,i-1 do local f=frames[j]; if f.db<gate or f.offset or f.reAttack then ok=false; break end end
+        for j=first,i-1 do local f=frames[j]; if f.db<gate or f.offset then ok=false; break end end
         if ok then
           for j=first,i-1 do
             local f=frames[j]; f.pitch=a.pitch+(b.pitch-a.pitch)*(f.t-a.t)/(b.t-a.t)
@@ -92,7 +93,8 @@ local function anchor(lo,hi,range,guidePitch)
   return p
 end
 -- A gate lasts through a connected contour until evidence of reattack,
--- an abrupt discontinuity, or the selected bend range requires a new anchor.
+-- or the selected bend range requires a new anchor. Pitch jumps alone
+-- are not note-off evidence.
 function M.segment(frames,guide,hop,range,a0,a1,channel)
   local notes,stats={}, {rangeSplits=0,attackSplits=0,jumpSplits=0,dropped=0,unguided=0}
   local first,last,lo,hi
@@ -119,9 +121,8 @@ function M.segment(frames,guide,hop,range,a0,a1,channel)
         local l,h=bounds(low,high,range)
         local prior=frames[last]
         if f.t-prior.t>hop*1.5 then finish()
-        elseif f.reAttack and f.t-frames[first].t>=.08 and ((f.consonant or 0)>.25 or f.db-prior.db>=2) then
+        elseif f.reAttack and f.t-frames[first].t>=.08 and (f.consonant or 0)>=.8 then
           stats.attackSplits=stats.attackSplits+1; finish()
-        elseif abs(p-prior.pitch)>2.5 then stats.jumpSplits=stats.jumpSplits+1; finish()
         elseif l>h then stats.rangeSplits=stats.rangeSplits+1; finish() end
       end
       if not first then first,last,lo,hi=i,i,p,p
