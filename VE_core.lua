@@ -135,8 +135,7 @@ function M.analyze_notes(notes,frames,hop,gate)
     n.vibrato=M.vibrato(fs,hop)
     for _,f in ipairs(fs) do
       f.raw_cents=f.rawmidi and 100*(f.rawmidi-n.pitch) or nil
-      local center=n.tuning_center or n.center
-      f.centered_cents=f.pitch and center and 100*(f.pitch-center) or nil
+      f.centered_cents=f.pitch and n.center and 100*(f.pitch-n.center) or nil
     end
     n.transition='phrase_start'
     if i>1 then

@@ -2,8 +2,8 @@
 -- @version 0.5
 local R=reaper
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
-local M=dofile(dir..'VE_composition.lua')
 local P=dofile(dir..'VE_pitch.lua')
+local M=dofile(dir..'VE_composition.lua')
 -- The inspector supplies its open report when launched as a module.
 local initial=...
 local project=R.EnumProjects(-1,'')
@@ -149,7 +149,7 @@ local function render()
   R.Undo_EndBlock2(project,ok and 'VE: render cached composition' or 'VE: cancel composition',-1)
   assert(ok,err)
   if (pitchStats.clipped or 0)>0 then
-    R.MB(string.format('%d bend events exceeded +/- %d semitones (peak %.2f semitones) and were saturated. Increase the range in both VE and the instrument.',pitchStats.clipped,bendRange,pitchStats.peak/100),'Vocal Expression: pitch range',0)
+    R.MB(string.format('%d bend samples exceeded +/- %d semitones (peak %.2f semitones) and were saturated. Increase the range in both VE and the instrument.',pitchStats.clipped,bendRange,pitchStats.peak/100),'Vocal Expression: pitch range',0)
   end
 end
 local function open()

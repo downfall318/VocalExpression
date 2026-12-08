@@ -3,32 +3,30 @@ local M={}
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function enum(x,allowed,default) for _,v in ipairs(allowed) do if x==v then return x end end; return default end
 local function num(x,a,b,d,step) x=tonumber(x); if not x or x~=x then return d end; return clamp(math.floor(x/step+.5)*step,a,b) end
-function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5,split=1,soft_policy='review',soft_sensitivity=.75} end
+function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5} end
 function M.normalize(s)
   local d=M.defaults(); s=s or {}
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
-  d.cc=num(s.cc,-1,119,d.cc,1); d.mode=enum(s.mode=='continuous' and 'raw' or s.mode,{'off','centered','raw'},d.mode)
+  d.cc=num(s.cc,-1,119,d.cc,1); d.mode=enum(s.mode,{'off','centered','raw'},d.mode)
   d.br=num(s.br,1,24,d.br,1); d.vb=tonumber(s.vb)==-1 and -1 or num(s.vb,0,1,d.vb,.01)
   d.dr=num(s.dr,12,72,d.dr,1); d.env=enum(s.env,{'legacy','fast','macro','dual','triple'},d.env)
   d.release=enum(s.release,{'natural','infer','ring'},d.release); d.tail=num(s.tail,0,10000,d.tail,1)
   d.custom=num(s.custom,1,119,d.custom,1); d.manual_vb=num(s.manual_vb,0,1,d.manual_vb,.01)
-  d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01); d.split=num(s.split,0,1,d.split,1)
-  d.soft_policy=enum(s.soft_policy,{'off','review','auto'},d.soft_policy)
-  d.soft_sensitivity=num(s.soft_sensitivity,0,1,d.soft_sensitivity,.01)
+  d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01)
   return d
 end
 function M.effective(s,profiles)
   local d=M.normalize(s); local p=profiles[d.name]; local cc=d.cc==-1 and p.cc or d.cc
-  if d.release=='ring' then d.cc=0; d.mode='off'; d.split=0; d.soft_policy='off' end
+  if d.release=='ring' then d.cc=0; d.mode='off' end
   if (d.env=='dual' or d.env=='triple') and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
   return d
 end
-local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity','split','soft_policy','soft_sensitivity'}
+local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity'}
 function M.encode(s) local a={}; for _,k in ipairs(keys) do a[#a+1]=tostring(s[k]) end; return table.concat(a,',') end
 function M.decode(str) local s={}; local i=0; for v in (str..','):gmatch('(.-),') do i=i+1; if keys[i] then s[keys[i]]=v end end; return M.normalize(s) end
 function M.open(R,g,profiles,summary,on_accept)
   local s=M.decode(R.GetExtState('VocalExpression','settings_v031'))
-  local W,H=820,740; local hits={}; local scale,ox,oy=1,0,0; local previous=false; local drag=nil; local done=false
+  local W,H=820,690; local hits={}; local scale,ox,oy=1,0,0; local previous=false; local drag=nil; local done=false
   local palette={bg={.085,.10,.125},panel={.125,.15,.18},text={.92,.94,.96},muted={.65,.71,.77},dim={.39,.43,.49},edge={.26,.31,.37},accent={.31,.84,.72},btn={.19,.23,.28},dark={.06,.12,.13},warn={.95,.75,.42}}
   local function color(c) g.set(c[1],c[2],c[3],1) end
   local function box(x,y,w,h,c,fill) color(c); g.rect(ox+x*scale,oy+y*scale,w*scale,h*scale,fill~=false and 1 or 0) end
@@ -90,16 +88,9 @@ function M.open(R,g,profiles,summary,on_accept)
     hint(574,ring and 'Extends note lengths; does not synthesize decay. Same-pitch overlaps are capped.' or s.release=='infer' and 'Experimental: shorten quiet endings; may cut a deliberate diminuendo.' or 'Keep original note lengths; let the instrument determine the release.')
     local effective_cc=e.cc==-1 and profiles[e.name].cc or e.cc
     local desc=e.env=='triple' and 'CC1 + CC11 + CC7' or e.env=='dual' and 'CC1 + CC11' or effective_cc==0 and 'CC off' or 'CC'..effective_cc
-    text(34,598,'Hard attack sensitivity'); slider(210,596,365,s.sensitivity,0,1,.01,true,function(v) s.sensitivity=v end); text(600,598,math.floor(s.sensitivity*100+.5)..'%')
-    radio(650,596,148,'Split on reattack',s.split==1,not ring,function() s.split=1-s.split end)
-    local softActive=not ring and s.split==1
-    text(34,624,'Soft attacks',softActive and palette.text or palette.dim)
-    for i,p in ipairs({{'off','Off'},{'review','Review'},{'auto','Auto (2 cues)'}}) do radio(145+(i-1)*126,622,126,p[2],s.soft_policy==p[1],softActive,function() s.soft_policy=p[1] end) end
-    slider(530,622,160,s.soft_sensitivity,0,1,.01,softActive and s.soft_policy~='off',function(v) s.soft_sensitivity=v end)
-    text(710,624,math.floor(s.soft_sensitivity*100+.5)..'%')
-    hint(652,'Review marks soft candidates in Inspector; Auto requires both envelope and spectral evidence.')
-    text(24,674,'Output: '..desc..'  |  Bend: '..e.mode..'  |  Release: '..e.release,palette.accent,14)
-    button(24,701,112,30,'Reset defaults',function() s=M.defaults() end); button(562,701,95,30,'Cancel',function() close(false) end); button(667,701,135,30,'Analyze',function() close(true) end,true)
+    text(34,598,'Articulation sensitivity'); slider(210,596,365,s.sensitivity,0,1,.01,true,function(v) s.sensitivity=v end); text(600,598,math.floor(s.sensitivity*100+.5)..'%')
+    text(24,624,'Output: '..desc..'  |  Bend: '..e.mode..'  |  Release: '..e.release,palette.accent,14)
+    button(24,651,112,30,'Reset defaults',function() s=M.defaults() end); button(562,651,95,30,'Cancel',function() close(false) end); button(667,651,135,30,'Analyze',function() close(true) end,true)
   end
   g.init('Vocal Expression - Render settings',W,H,0)
   local function loop()

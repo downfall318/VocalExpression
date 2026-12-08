@@ -36,13 +36,9 @@ function A.analyzer(sr)
       width = width*2
     end
     local power, weighted, magSum, flux, low, mid, high = 0,0,0,0,0,0,0
-    local edges={250,500,750,1100,1600,2300,3300,4800,7000,math.huge}
-    local bands={0,0,0,0,0,0,0,0,0,0}; local band=1
     for k = 1, n//2 do
       local hz = k*sr/n
       local p = (re[k]^2+im[k]^2)*(k==n//2 and 1 or 2)/(n*n*.375)
-      while hz>=edges[band] do band=band+1 end
-      bands[band]=bands[band]+p
       local m = math.sqrt(p)
       if previous[k] then flux = flux + math.max(0,m-previous[k]) end
       previous[k] = m
@@ -50,10 +46,6 @@ function A.analyzer(sr)
       if hz<500 then low=low+p elseif hz<3000 then mid=mid+p else high=high+p end
     end
     f.low_power,f.mid_power,f.high_power = low,mid,high
-    if power>1e-12 then
-      for j,v in ipairs(bands) do bands[j]=v/power end
-      f.timbre_bands=bands
-    end
     f.flux = flux
     if power>1e-12 then f.centroid=weighted/magSum end
     -- Periodicity HNR at the unguided YIN period, with fractional-delay interpolation.
@@ -161,7 +153,7 @@ function A.score(notes,frames,hop)
       end
     end
     n.consonant_score=consonant
-    n.rearticulation_score=math.max(repeatScore,consonant*attack,(n.split_kind or 0)>0 and 1 or 0)
+    n.rearticulation_score=math.max(repeatScore,consonant*attack)
     local connected=prev and unit(n.boundary_voicing or 0)*unit(1-math.max(0,n.s-prev.e)/.09) or 0
     n.legato_score=connected*(1-n.rearticulation_score)
     local silence=n.acoustic_offset and ((nextNote and nextNote.s or n.e)-n.acoustic_offset) or 0

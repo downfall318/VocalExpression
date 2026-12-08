@@ -29,7 +29,7 @@ function M.track(frames,notes,gate)
       for _,c in ipairs(f.candidates or {}) do
         local distance=math.huge
         for _,p in ipairs(nearby) do distance=math.min(distance,abs(c.pitch-p)) end
-        local prior=#nearby>0 and math.min(3.0,.22*math.max(0,distance-0.65)^1.35) or 0
+        local prior=#nearby>0 and math.min(3.0,0.22*math.max(0,distance-0.65)^1.35) or 0
         -- Penalize longer-period aliases only if a shorter-period candidate is at least as periodic.
         local alias=0
         for _,other in ipairs(f.candidates) do
@@ -61,42 +61,5 @@ function M.track(frames,notes,gate)
     f.pitch=s.pitch; f.voiced=s.pitch~=nil; f.guided_hz=s.hz; f.guided_confidence=s.q
     f.tracker_changed=(f.rawmidi~=nil)~=(s.pitch~=nil) or (f.rawmidi and s.pitch and abs(f.rawmidi-s.pitch)>0.1) or false
   end
-  -- A strong continuous candidate sequence can leave the MIDI note's prior.
-  -- Recover only missing voiced frames attached to an accepted anchor;
-  -- never replace accepted candidates or revive an isolated remote estimate.
-  local function recover(first,last,step)
-    local i=first
-    while (step==1 and i<=last) or (step==-1 and i>=last) do
-      local anchor=frames[i-step]
-      if not frames[i].pitch and anchor and anchor.pitch then
-        local pending={}; local prev=anchor; local pitch=anchor.pitch; local j=i
-        while frames[j] and not frames[j].pitch do
-          local f=frames[j]; local dt=abs(f.t-prev.t)
-          if f.db<gate or dt<=0 or dt>.025 then break end
-          local best,dist=nil,math.huge
-          for _,c in ipairs(f.candidates or {}) do
-            local d=abs(c.pitch-pitch)
-            if c.q>=.90 and d<=.85*dt/.01 and d<dist then best,dist=c,d end
-          end
-          if not best then break end
-          pending[#pending+1]={f=f,c=best}; prev=f; pitch=best.pitch; j=j+step
-        end
-        local other=frames[j]
-        local compatible=not other or not other.pitch or abs(other.t-prev.t)>.025
-          or abs(other.pitch-pitch)<=.85*abs(other.t-prev.t)/.01
-        if #pending>=3 and compatible then
-          for _,v in ipairs(pending) do
-            local f,c=v.f,v.c
-            f.pitch=c.pitch; f.voiced=true; f.guided_hz=c.hz; f.guided_confidence=c.q
-            f.tracker_changed=not f.rawmidi or abs(f.rawmidi-c.pitch)>.1
-          end
-          i=j-step
-        end
-      end
-      i=i+step
-    end
-  end
-  recover(2,#frames,1)
-  recover(#frames-1,1,-1)
 end
 return M

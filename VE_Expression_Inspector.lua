@@ -58,10 +58,7 @@ local function draw()
     button(460,8,150,acousticView and 'Show expression' or 'Show acoustics',function() acousticView=not acousticView end)
   else acousticView=false end
   button(615,8,82,'Compose',function() composerRequested=true end)
-  if W>=820 then button(703,8,100,'Seek cursor',function()
-    if selected and R.SetEditCurPos then R.SetEditCurPos(F[selected].project_sec,true,false) end
-  end) end
-  text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect   Seek cursor: jump to selected frame',colors.muted)
+  text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect frame   Esc: close',colors.muted)
   local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
   for i,w in ipairs(weights) do local h=available*w; panels[i]={y=y,h=h-4}; y=y+h end
   local function X(t) return x0+(t-start)/span*(x1-x0) end
@@ -112,26 +109,15 @@ local function draw()
   p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); trace(p,'render_cc7',0,127,colors.raw); if not F[a].render_cc1 and not F[a].render_cc11 and not F[a].render_cc7 then trace(p,'render_selected_cc',0,127,colors.white) end
   p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
   end
-  -- Yellow: envelope-only candidate; cyan: spectral-only; purple:
-  -- corroborated. Green solid line: committed articulation split.
-  for i=a,b do
-    local v=F[i]; local x=X(v.project_sec)
-    if x>=x0 and x<=x1 then
-      if v.split_attack==1 then line(x,top,x,bottom,colors.fast,.8)
-      elseif v.soft_corroborated==1 then line(x,top,x,bottom,colors.micro,.8)
-      elseif v.soft_attack_candidate==1 then line(x,top,x,bottom,colors.raw,.55)
-      elseif v.timbre_candidate==1 then line(x,top,x,bottom,colors.macro,.55) end
-    end
-  end
   local f=F[selected or (gfx.mouse_x>=x0 and gfx.mouse_x<=x1 and nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) or a)]
   if f then local x=X(f.project_sec); if x>=x0 and x<=x1 then line(x,top,x,bottom,colors.white,.65) end
     if acousticView then
-      text(10,H-59,'Flux '..fmt(f.spectral_flux,'%.4f')..'   Centroid '..fmt(f.centroid_hz,'%.0f Hz')..'   HNR '..fmt(f.hnr_db,'%.1f dB')..'   Timbre '..fmt(f.timbre_change,'%.3f')..'   Consonant '..fmt(f.consonant_score))
-      text(10,H-40,'Markers: green split / orange envelope / blue timbre / purple both',colors.muted)
+      text(10,H-59,'Flux '..fmt(f.spectral_flux,'%.4f')..'   Centroid '..fmt(f.centroid_hz,'%.0f Hz')..'   HNR '..fmt(f.hnr_db,'%.1f dB')..'   Consonant '..fmt(f.consonant_score))
+      text(10,H-40,'Bands: blue low / green mid / orange high     Events: green onset / orange offset / purple reattack',colors.muted)
       local n=N[f.note_index]
       if n then text(10,H-20,'Legato '..fmt(n.legato_score)..'   Staccato '..fmt(n.staccato_score)..'   Marcato '..fmt(n.marcato_score)..'   Slide '..fmt(n.portamento_score)..'   Reattack '..fmt(n.rearticulation_score)) end
     else
-    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_render_cents or f.centered_cents,'%.1f c'),colors.text)
+    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
     text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d')..'   CC7 '..fmt(f.render_cc7,'%d'),colors.text)
   end
   end
