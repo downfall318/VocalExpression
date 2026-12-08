@@ -43,3 +43,26 @@ local pair={{s=0,e=.5,pitch=60,ch=0,vel=80},{s=.5,e=1,pitch=64,ch=0,vel=80}}
 local nochange=S.split(pair,frames(function(i) return i<50 and 60 or 64 end),.01,-60,.5)
 assert(#nochange==2 and nochange[1].e==.5 and nochange[2].s==.5)
 print('Articulation splits: same pitch, consonant, energy recovery, quiet gap, glide, vibrato, dropouts, source boundaries and deduplication passed.')
+
+-- Regression: spectral novelty latch missed an actual envelope attack.
+-- F0 returns late; audible 20 dB dip, not silence.
+local late=frames(function() return 60 end)
+for i=42,55 do late[i].pitch=nil end
+for i=44,50 do late[i].db=-40 end
+late[51].db=-23; late[52].db=-19
+local a,s=split(late)
+assert(#a==2 and s.recoveries==1 and math.abs(a[2].s-.5)<=.02)
+-- A pure pitch dropout at constant amplitude must still never split.
+local hole=frames(function() return 60 end)
+for i=35,48 do hole[i].pitch=nil end
+assert(#split(hole)==1)
+-- Reattack very near the original guide onset: earlier vocal evidence may
+-- straddle the parent boundary; require some real pitch in this parent.
+local early=frames(function() return 60 end)
+for i=36,49 do early[i].pitch=nil end
+for i=38,44 do early[i].db=-40 end
+early[45].reAttack=true; early[45].consonant=.85
+local pair2={{s=0,e=.34,pitch=59,ch=0,vel=80},{s=.34,e=1,pitch=60,ch=0,vel=80}}
+local out2=S.split(pair2,early,.01,-60,.5)
+assert(#out2==3 and math.abs(out2[3].s-.44)<=.02)
+print('Delayed F0, missed spectral onset, guide-edge attacks and constant-level dropout passed.')

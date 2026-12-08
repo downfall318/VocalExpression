@@ -10,23 +10,23 @@ end
 function M.split(notes,frames,hop,gate,sensitivity)
   local sens=max(0,min(1,sensitivity or .5))
   local minGate=.10-.04*sens
-  local out,stats={}, {attacks=0,silences=0,parents=0}
+  local out,stats={}, {attacks=0,silences=0,parents=0,recoveries=0}
   local cursor=1
   for index,n in ipairs(notes) do
     while frames[cursor] and frames[cursor].t<n.s do cursor=cursor+1 end
     local first,last=cursor,cursor-1
     while frames[last+1] and frames[last+1].t<n.e do last=last+1 end
-    local function voiced(a,b)
+    local function voiced(a,b,minimum,lookBehind)
       local count=0
-      for i=max(first,a),min(last,b) do
+      for i=max(lookBehind and 1 or first,a),min(last,b) do
         local v=frames[i]
         if v.pitch and not v.interpolated and v.db>=gate then count=count+1 end
       end
-      return count>=3
+      return count>=(minimum or 3)
     end
-    local function level(a,b)
+    local function level(a,b,lookBehind)
       local values={}
-      for i=max(first,a),min(last,b) do values[#values+1]=frames[i].db end
+      for i=max(lookBehind and 1 or first,a),min(last,b) do values[#values+1]=frames[i].db end
       return median(values)
     end
     local function window(seconds) return max(1,math.floor(seconds/hop+.5)) end
@@ -44,29 +44,46 @@ function M.split(notes,frames,hop,gate,sensitivity)
         end
       else i=i+1 end
     end
-    -- Find a new onset inside a held source note. Accept a pronounced
-    -- consonant attack or a sharp energy recovery from an actual valley,
-    -- with measured pitch evidence on both sides of the event.
+    -- Detect reattacks independently of the spectral-onset latch. Vocal
+    -- consonants can be largely aperiodic and the F0 estimate often returns
+    -- 30-100 ms AFTER the actual attack. Use a broader evidence window,
+    -- but still require measured voicing on both sides (never just F0 loss).
     for k=first,last do
       local v=frames[k]
-      if (v.reAttack or v.onset) and v.t-n.s>=minGate and n.e-v.t>=minGate
-        and voiced(k-window(.13),k-window(.035))
-        and voiced(k,k+window(.10)) then
-        local before=level(k-window(.12),k-window(.06))
-        local after=level(k+window(.015),k+window(.055))
-        local valley=level(k-window(.045),k-1)
+      if v.t-n.s>=minGate and n.e-v.t>=minGate
+        and voiced(k-window(.19),k-window(.035),3,true)
+        and voiced(k-window(.15),k-1,1)
+        and voiced(k,k+window(.15)) then
+        local before=level(k-window(.15),k-window(.065),true)
+        local after=level(k+window(.025),k+window(.075))
+        local valley=level(k-window(.05),k-1)
         local consonant=0
-        for j=max(first,k-window(.02)),min(last,k+window(.02)) do
+        local flagged=v.reAttack or v.onset
+        for j=max(first,k-window(.03)),min(last,k+window(.02)) do
           consonant=max(consonant,frames[j].consonant or 0)
         end
         if before and after and valley then
           local dip=min(before,after)-valley
           local rise=after-valley
+          local prior=frames[k-1]
+          local edge=prior and v.db-prior.db or 0
           local strongConsonant=v.reAttack and consonant>=.50-.20*sens
-          local dipAttack=dip>=6-2*sens and rise>=8-3*sens
+          local dipAttack=flagged and dip>=6-2*sens and rise>=8-3*sens
           local supportedConsonant=v.reAttack and consonant>=.22-.08*sens and dip>=3-1*sens and rise>=4-1.5*sens
-          if strongConsonant or dipAttack or supportedConsonant then
-            candidates[#candidates+1]={s=v.t,e=v.t,kind=1,score=10*consonant+max(0,dip)+.5*max(0,rise),at=k}
+          -- Independent fallback: actual envelope valley plus a sharp new
+          -- rising edge, with aperiodicity or a substantial dip. No attack
+          -- flag required; an unbroken vowel with ordinary vibrato is not
+          -- enough. The timestamp is the attack, not the F0 recovery.
+          local uncertain=0
+          for j=max(first,k-window(.06)),min(last,k+window(.02)) do
+            if not frames[j].pitch then uncertain=uncertain+1 end
+          end
+          local recovery=dip>=9-3*sens and rise>=10-3*sens
+            and edge>=4-1.5*sens and (uncertain>=2 or dip>=14-3*sens)
+          if strongConsonant or dipAttack or supportedConsonant or recovery then
+            candidates[#candidates+1]={s=v.t,e=v.t,kind=1,
+              score=10*consonant+max(0,dip)+.5*max(0,rise)+max(0,edge)*.3+(flagged and 5 or 0),at=k,
+              recovery=not flagged and recovery}
           end
         end
       end
@@ -102,6 +119,7 @@ function M.split(notes,frames,hop,gate,sensitivity)
       for _,c in ipairs(chosen) do
         add(c.s); start,kind=c.e,c.kind
         frames[c.at].split_attack=true
+        if c.recovery then stats.recoveries=stats.recoveries+1 end
         if c.kind==1 then stats.attacks=stats.attacks+1 else stats.silences=stats.silences+1 end
       end
       add(n.e)
