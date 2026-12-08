@@ -21,3 +21,5 @@ Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Tr
 Set the same range in Vocal Expression and the instrument. The range is the number of semitones from the center to either end of the pitch wheel. For a one-semitone rise, VE sends half of the upward wheel travel at ±2 or one twelfth at ±12. VE does not send a sensitivity RPN to configure the instrument.
 
 Composer can change the range when rendering cached analysis. Accepted bends beyond the selected range saturate at the endpoint. The analyzer reports out-of-range frames and Composer warns about clipping.
+
+If you want a slide to follow the singer’s pitch across a MIDI note change, Raw vocal pitch is the mode to use. The Pitch bend range slider sets how many semitones a full pitch-wheel movement represents in either direction. Match it to the bend range in your instrument patch.
