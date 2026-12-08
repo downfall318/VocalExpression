@@ -57,6 +57,32 @@ local function test()
     p.bendMode='Off'
     assert(#collect()==0)
   end
+  -- Wide bends saturate, rather than disappearing, and Raw mode maintains
+  -- absolute pitch when a new base note begins. Cover cached and edited paths.
+  do
+    local P=dofile(dir..'VE_pitch.lua')
+    local stats={}
+    assert(P.encode(600,12,stats)==12288 and P.encode(-600,12,stats)==4096)
+    assert(P.encode(600,2,stats)==16383 and P.encode(-600,2,stats)==0 and stats.clipped==2)
+    assert(P.encode(0,12)==8192)
+    local a={start_sec=0,end_sec=1,start_qn=0,end_qn=1,midi_pitch=60,bendRange=12,
+      frames={{project_sec=.98,accepted_midi=65},{project_sec=.99,accepted_midi=65.5}}}
+    local b={start_sec=1,end_sec=2,start_qn=1,end_qn=2,midi_pitch=72,bendRange=12,
+      frames={{project_sec=1.01,accepted_midi=66.5},{project_sec=1.02,accepted_midi=67}}}
+    local plans=M.plan({a,b},{},function(q) return q end,0)
+    for _,q in ipairs(plans) do q.bendMode='Raw' end
+    local function first(q)
+      local v
+      M.expression(q,function(_,k,value) if k=='bend' and not v then v=value end end)
+      return v
+    end
+    assert(first(plans[1])==P.encode(500,12))
+    assert(first(plans[2])==P.encode(-550,12))
+    plans[2].edit.bend=.5
+    assert(first(plans[2])==P.encode(-275,12))
+    plans[2].edit.bend=1; plans[2].bendRange=2; plans[2].pitchStats={}
+    assert(first(plans[2])==0 and plans[2].pitchStats.clipped>0)
+  end
   -- A reused channel needs a literal reset even with a global response.
   local empty=plan[2]
   empty.responses={[7]=M.points({32,96})}
@@ -182,3 +208,11 @@ assert(filter(.11,150)<60)
 assert(filter(.16,150)<150) -- another gap starts recovery again
 for k=17,22 do filter(k/100,150) end
 assert(filter(.23,-35)==-35)
+
+local P=dofile(dir..'VE_pitch.lua')
+local shapes={}
+local R={MIDI_CountEvts=function() return true,2,3 end,
+ MIDI_GetCC=function(_,i) return true,false,false,0,i==1 and 0xB0 or 0xE0 end,
+ MIDI_SetCCShape=function(_,i,shape) shapes[i]=shape; return true end,MIDI_Sort=function() end}
+P.sampledBends(R,1)
+assert(shapes[0]==0 and shapes[1]==nil and shapes[2]==0)
