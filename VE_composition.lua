@@ -95,6 +95,7 @@ function M.gesture(n)
 end
 M.labels={'legato','staccato','marcato','portamento','rearticulation'}
 function M.articulation(n)
+  if (n.articulation_split or 0)>0 then return 'rearticulation' end
   local best,score=nil,.55
   for _,label in ipairs(M.labels) do
     local v=n[label..'_score'] or 0
@@ -117,8 +118,11 @@ function M.plan(notes,edits,time,tail,keyswitch)
       if (occupied[ch] or -math.huge)<=setup then channel=ch; break end
     end
     assert(channel,'More than 16 simultaneous gates. Reduce resonance.')
-    occupied[channel]=e+tail
-    plan[i]={s=s,e=e,finish=e+tail,ch=channel,n=n,edit=edit,setup=setup,key=key,previous=plan[i-1]}
+    local finish=e+tail
+    local following=notes[i+1]
+    if following and (following.articulation_split or 0)>0 and time(following.start_qn)<=finish+.01 then finish=e end
+    occupied[channel]=finish
+    plan[i]={s=s,e=e,finish=finish,ch=channel,n=n,edit=edit,setup=setup,key=key,previous=plan[i-1]}
   end
   return plan
 end

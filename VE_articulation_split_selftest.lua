@@ -18,7 +18,7 @@ assert(#split(vibrato)==1)
 local repeatnote=frames(function(i) return 60+(i<50 and -.3 or .3) end)
 repeatnote[51].reAttack=true; repeatnote[51].consonant=.65
 local ns,stats=split(repeatnote)
-assert(#ns==2 and stats.attacks==1 and ns[1].e==.5 and ns[2].s==.5)
+assert(#ns==2 and stats.attacks==1 and math.abs(ns[1].e-.494)<1e-8 and ns[2].s==.5)
 assert(ns[1].pitch==60 and ns[2].pitch==60 and ns[2].vel==83 and ns[2].split_kind==1)
 assert(math.abs(ns[1].tuning_center-ns[2].tuning_center)<1e-9)
 assert(parent.e==1 and parent.tuning_center==nil)

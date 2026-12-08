@@ -7,7 +7,7 @@ local function median(values)
   table.sort(values)
   return (values[(#values+1)//2]+values[(#values+2)//2])/2
 end
-function M.split(notes,frames,hop,gate,sensitivity)
+function M.split(notes,frames,hop,gate,sensitivity,events)
   local sens=max(0,min(1,sensitivity or .5))
   local minGate=.10-.04*sens
   local out,stats={}, {attacks=0,silences=0,parents=0,recoveries=0}
@@ -81,11 +81,16 @@ function M.split(notes,frames,hop,gate,sensitivity)
           local recovery=dip>=9-3*sens and rise>=10-3*sens
             and edge>=4-1.5*sens and (uncertain>=2 or dip>=14-3*sens)
           if strongConsonant or dipAttack or supportedConsonant or recovery then
-            candidates[#candidates+1]={s=v.t,e=v.t,kind=1,
+            candidates[#candidates+1]={s=v.t-.006,e=v.t,kind=1,
               score=10*consonant+max(0,dip)+.5*max(0,rise)+max(0,edge)*.3+(flagged and 5 or 0),at=k,
               recovery=not flagged and recovery}
           end
         end
+      end
+    end
+    for _,e in ipairs(events or {}) do
+      if e.t-.006-n.s>=minGate and n.e-e.t>=minGate then
+        candidates[#candidates+1]={s=e.t-.006,e=e.t,kind=1,score=80+math.min(15,e.score*.1),at=e.index,recovery=true}
       end
     end
     -- Select strongest non-conflicting events. Silence has priority over
@@ -111,7 +116,7 @@ function M.split(notes,frames,hop,gate,sensitivity)
       local pitches={}
       for k=first,last do if frames[k].pitch then pitches[#pitches+1]=frames[k].pitch end end
       local center=median(pitches)
-      local start,kind=n.s,0
+      local start,kind=n.s,n.split_kind or 0
       local function add(finish)
         out[#out+1]={s=start,e=finish,pitch=n.pitch,vel=n.vel,ch=n.ch,
           source_note_index=index,tuning_center=center,split_kind=kind}
