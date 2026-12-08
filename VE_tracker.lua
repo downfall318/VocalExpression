@@ -15,7 +15,7 @@ function M.candidates(d,sr,lo,hi)
   return out
 end
 -- Raw estimates remain intact. An unvoiced state is always available.
-function M.track(frames,notes,gate,softGuide)
+function M.track(frames,notes,gate)
   local ni=1; local prev; local back={}
   for i,f in ipairs(frames) do
     while notes[ni] and notes[ni].e<=f.t do ni=ni+1 end
@@ -29,7 +29,7 @@ function M.track(frames,notes,gate,softGuide)
       for _,c in ipairs(f.candidates or {}) do
         local distance=math.huge
         for _,p in ipairs(nearby) do distance=math.min(distance,abs(c.pitch-p)) end
-        local prior=#nearby>0 and math.min(softGuide and .75 or 3.0,(softGuide and .10 or .22)*math.max(0,distance-0.65)^1.35) or 0
+        local prior=#nearby>0 and math.min(3.0,.22*math.max(0,distance-0.65)^1.35) or 0
         -- Penalize longer-period aliases only if a shorter-period candidate is at least as periodic.
         local alias=0
         for _,other in ipairs(f.candidates) do

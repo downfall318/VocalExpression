@@ -153,7 +153,7 @@ function A.score(notes,frames,hop)
       end
     end
     n.consonant_score=consonant
-    n.rearticulation_score=math.max(repeatScore,consonant*attack)
+    n.rearticulation_score=math.max(repeatScore,consonant*attack,(n.split_kind or 0)>0 and 1 or 0)
     local connected=prev and unit(n.boundary_voicing or 0)*unit(1-math.max(0,n.s-prev.e)/.09) or 0
     n.legato_score=connected*(1-n.rearticulation_score)
     local silence=n.acoustic_offset and ((nextNote and nextNote.s or n.e)-n.acoustic_offset) or 0

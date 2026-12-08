@@ -34,16 +34,17 @@ function M.centerConnected(notes)
   for i=2,#notes do
     local a,b=notes[i-1],notes[i]
     local x,y=a.frames[#a.frames],b.frames[1]
-    if x and y and M.valid(a.center) and M.valid(b.center)
+    if x and y and M.valid(a.tuning_center or a.center) and M.valid(b.tuning_center or b.center)
+      and not (b.split_kind and b.split_kind>0)
       and M.boundary(b.s,a.e,x.t,x.pitch,y.t,y.pitch) then
-      joins[i]={correction=((a.pitch-a.center)+(b.pitch-b.center))/2,
+      joins[i]={correction=((a.pitch-(a.tuning_center or a.center))+(b.pitch-(b.tuning_center or b.center)))/2,
         left=math.min(.08,(a.e-a.s)*.45),right=math.min(.08,(b.e-b.s)*.45)}
     end
   end
   local function smooth(u) u=math.max(0,math.min(1,u)); return u*u*(3-2*u) end
   for i,n in ipairs(notes) do
-    if M.valid(n.center) then
-      local correction=n.pitch-n.center
+    if M.valid(n.tuning_center or n.center) then
+      local correction=n.pitch-(n.tuning_center or n.center)
       for _,v in ipairs(n.frames) do
         if M.valid(v.pitch) then
           local c=correction
@@ -71,5 +72,32 @@ function M.sampledBends(R,take)
     if ok and status==0xE0 then assert(R.MIDI_SetCCShape(take,i,0,0,true)) end
   end
   R.MIDI_Sort(take)
+end
+-- Bounded audible F0 holes are estimated; never cross a confirmed attack.
+function M.bridge(frames,hop,gate,maxGap)
+  local abs,min,max=math.abs,math.min,math.max
+  local count,i=0,1
+  while i<=#frames do
+    if frames[i].pitch then i=i+1
+    else
+      local first=i
+      while frames[i] and not frames[i].pitch do i=i+1 end
+      local a,b=frames[first-1],frames[i]
+      if a and b and a.pitch and b.pitch and (i-first)*hop<=(maxGap or .10)+.00001
+        and (a.guided_confidence or a.confidence or 0)>=.78
+        and (b.guided_confidence or b.confidence or 0)>=.78
+        and abs(b.pitch-a.pitch)<=min(8,max(2.5,60*(b.t-a.t))) and not a.offset and not b.split_attack then
+        local ok=true
+        for j=first,i-1 do local f=frames[j]; if f.db<gate or f.offset or f.split_attack then ok=false; break end end
+        if ok then
+          for j=first,i-1 do
+            local f=frames[j]; f.pitch=a.pitch+(b.pitch-a.pitch)*(f.t-a.t)/(b.t-a.t)
+            f.voiced=true; f.interpolated=true; count=count+1
+          end
+        end
+      end
+    end
+  end
+  return count
 end
 return M

@@ -117,7 +117,7 @@ local function draw()
       local n=N[f.note_index]
       if n then text(10,H-20,'Legato '..fmt(n.legato_score)..'   Staccato '..fmt(n.staccato_score)..'   Marcato '..fmt(n.marcato_score)..'   Slide '..fmt(n.portamento_score)..'   Reattack '..fmt(n.rearticulation_score)) end
     else
-    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
+    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_render_cents or f.centered_cents,'%.1f c'),colors.text)
     text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d')..'   CC7 '..fmt(f.render_cc7,'%d'),colors.text)
   end
   end

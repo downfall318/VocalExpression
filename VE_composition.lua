@@ -38,7 +38,6 @@ function M.load(path)
   local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
   if meta then
     for line in meta:lines() do
-      if line=='Reconstruction: continuous' then settings.reconstruction='continuous' end
       local cc=tonumber(line:match('^CC:%s*(%d+)'))
       if cc then settings.cc=cc end
       local mode,range=line:match('^Bend mode/range:%s*(%a+)%s*/%s*(%d+)')
@@ -189,7 +188,7 @@ local function initialCents(p)
   local n=p.n
   local f=n.frames[1]
   local prev=p.previous
-  if (p.bendMode=='Raw' or p.bendMode=='Centered') and prev and f and math.abs(p.s-prev.e)<=.001
+  if (p.bendMode=='Raw' or p.bendMode=='Centered') and prev and f and not (n.articulation_split and n.articulation_split>0) and math.abs(p.s-prev.e)<=.001
     and (prev.edit.transpose or 0)==(p.edit.transpose or 0) then
     local a=prev.n.frames[#prev.n.frames]
     if a then
@@ -204,7 +203,14 @@ local function initialCents(p)
       if pitch then return P.cents(pitch,n.midi_pitch) end
     end
   end
-  return frameCents(p,f)
+  local cents=frameCents(p,f)
+  if cents==nil and n.articulation_split and n.articulation_split>0 then
+    for _,v in ipairs(n.frames) do
+      if v.project_sec>n.start_sec+.08 then break end
+      cents=frameCents(p,v); if cents~=nil then break end
+    end
+  end
+  return cents
 end
 -- Preserve the actual analysis frame timing and pitch when pitch is unedited.
 function M.originalBends(p,emit)

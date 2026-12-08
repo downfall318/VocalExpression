@@ -41,9 +41,10 @@ compose.expression({n=note,edit={},s=0,e=.02},function(_,key,value) emitted[key]
 for _,cc in ipairs({1,11,7}) do assert(emitted[cc]==controls[cc]) end
 print('Three-controller settings, independent envelopes and Composer replay passed.')
 
-assert(M.normalize({mode='continuous'}).mode=='continuous')
+assert(M.normalize({mode='continuous'}).mode=='raw')
+assert(M.normalize({}).split==1 and M.decode(M.encode(M.normalize({split=0}))).split==0)
 G.mouse_cap=0; accepted=nil
 M.open(R,G,P,'Test',function(v) accepted=v end)
-click(650,337); click(40,525); click(700,665)
-assert(accepted.mode=='continuous' and M.decode(stored).mode=='continuous')
-print('Continuous mode selection and persistence passed.')
+click(40,525); click(670,608); click(700,665)
+assert(accepted.split==0 and M.decode(stored).split==0)
+print('Split toggle, persistence and old continuous setting migration passed.')

@@ -59,7 +59,7 @@ function M.frame(x,sr,minhz,maxhz)
   return {rms=rms,db=db,peak=peak,zcr=zcr/math.max(1,hi-lo),hz=hz,confidence=q,candidates=candidates,rawmidi=hz and M.midi(hz) or nil}
 end
 -- Relative level, silence gate and isolated outlier detection; raw estimates are never overwritten.
-function M.prepare(frames,notes,softGuide)
+function M.prepare(frames,notes)
   local levels={}
   for _,f in ipairs(frames) do if f.hz and f.confidence>=0.78 then levels[#levels+1]=f.db end end
   local ref=M.percentile(levels,0.95) or -30
@@ -72,7 +72,7 @@ function M.prepare(frames,notes,softGuide)
       f.pitch=nil; f.voiced=false; f.outlier=true
     end
   end
-  if notes then T.track(frames,notes,gate,softGuide) end
+  if notes then T.track(frames,notes,gate) end
   return ref,gate
 end
 -- Sinusoidal fit on longest uninterrupted steady voiced segment after linear detrending.
@@ -135,7 +135,8 @@ function M.analyze_notes(notes,frames,hop,gate)
     n.vibrato=M.vibrato(fs,hop)
     for _,f in ipairs(fs) do
       f.raw_cents=f.rawmidi and 100*(f.rawmidi-n.pitch) or nil
-      f.centered_cents=f.pitch and n.center and 100*(f.pitch-n.center) or nil
+      local center=n.tuning_center or n.center
+      f.centered_cents=f.pitch and center and 100*(f.pitch-center) or nil
     end
     n.transition='phrase_start'
     if i>1 then

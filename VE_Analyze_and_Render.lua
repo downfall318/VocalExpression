@@ -8,7 +8,7 @@ local D=dofile(dir..'VE_core.lua'); local E=dofile(dir..'VE_dynamics.lua'); loca
 local acoustic=dofile(dir..'VE_acoustics.lua')
 local newBend=dofile(dir..'VE_bend.lua')
 local P=dofile(dir..'VE_pitch.lua')
-local C=dofile(dir..'VE_continuous.lua')
+local S=dofile(dir..'VE_articulation_split.lua')
 local function fail(s) R.MB(s,'Vocal Expression',0) end
 local function check(ok,s) if not ok then error(s,0) end end
 local function pos(i) return R.GetMediaItemInfo_Value(i,'D_POSITION') end
@@ -55,9 +55,9 @@ local function run(config)
   check(#notes>0,'No unmuted MIDI notes found.')
   for i,n in ipairs(notes) do
     check(n.e>n.s,'Invalid MIDI note duration.')
-    if config and config.mode~='continuous' then check(n.s>=a0-0.025 and n.e<=a1+0.025,'MIDI notes must align with the original vocal and lie within its time span.') end
+    check(n.s>=a0-0.025 and n.e<=a1+0.025,'MIDI notes must align with the original vocal and lie within its time span.')
     check(n.ch==notes[1].ch,'Use one MIDI channel per phrase.')
-    if config and config.mode~='continuous' and i>1 then check(n.s>=notes[i-1].e-1e-7,'Overlapping MIDI notes are unsupported in this mode. Resolve overlaps or use Continuous.') end
+    if i>1 then check(n.s>=notes[i-1].e-1e-7,'Overlapping MIDI notes are unsupported. Resolve overlaps in a copy of the MIDI first.') end
   end
   local sourceNotes=notes
   if not config then
@@ -75,8 +75,6 @@ local function run(config)
     return
   end
   local name,cc,mode,br,vb,dr,env,release,tail=config.name,config.cc,config.mode,config.br,config.vb,config.dr,config.env,config.release,config.tail
-  local continuous=mode=='continuous'
-  if continuous then mode='raw' end
   local profile=profiles[name]
   if cc==-1 then cc=profile.cc end; if vb==-1 then vb=profile.velocity_blend end
   check(cc>=0 and cc<=119 and cc==math.floor(cc) and br>=1 and br<=24 and vb>=0 and vb<=1 and dr>=12 and dr<=72,'Settings outside supported ranges.')
@@ -130,22 +128,13 @@ local function run(config)
   local state=R.GetProjectStateChangeCount(project)
   local function finish()
     unchanged()
-    local ref,gate
-    local reconstruction
-    if continuous then
-      local guide,alignment=C.align(frames,C.clean(sourceNotes),a0)
-      ref,gate=D.prepare(frames,guide,true)
-      acoustic.events(frames,gate,config.sensitivity or .5,hop)
-      local bridged=C.bridge(frames,hop,gate)
-      local stats
-      notes,stats=C.segment(frames,guide,hop,br,a0,a1,sourceNotes[1].ch,config.sensitivity or .5)
-      check(#notes>0,'Continuous reconstruction found no reliable vocal gestures.')
-      reconstruction={alignment=alignment,bridged=bridged,stats=stats,guideCount=#guide}
-    else
-      ref,gate=D.prepare(frames,notes)
-      acoustic.events(frames,gate,config.sensitivity or .5,hop)
-      if mode~='off' then C.bridge(frames,hop,gate,.10) end
+    local ref,gate=D.prepare(frames,notes)
+    acoustic.events(frames,gate,config.sensitivity or .5,hop)
+    local splitStats={attacks=0,silences=0,parents=0}
+    if config.split~=0 and release~='ring' then
+      notes,splitStats=S.split(sourceNotes,frames,hop,gate,config.sensitivity or .5)
     end
+    local bridged=mode~='off' and P.bridge(frames,hop,gate,.10) or 0
     local voiced=0; for _,f in ipairs(frames) do if f.voiced then voiced=voiced+1 end end
     check(voiced>0,'No reliable voiced pitch found. Check the original vocal, solo/mute state and signal level.')
     D.analyze_notes(notes,frames,hop,gate)
@@ -162,11 +151,7 @@ local function run(config)
         end
       end
     end
-    local reconstructionSummary=''
-    if reconstruction then
-      local a=reconstruction.alignment
-      reconstructionSummary=string.format('\nContinuous: %d source notes -> %d gestures; %d bridged frames. Guide timing: %+.3f s / %.3fx (%s).',#sourceNotes,#notes,reconstruction.bridged,a.offset,a.scale,a.applied and 'applied internally' or 'not applied')
-    end
+    local splitSummary=string.format('\nArticulation: %d source notes -> %d output notes (%d attacks, %d quiet gaps).',#sourceNotes,#notes,splitStats.attacks,splitStats.silences)
     local rangeWarning=(pitchStats.clipped or 0)>0 and string.format('\nWARNING: %d pitch frames exceed +/- %d semitones (peak %.2f semitones); bends will saturate. Increase the range in VE and the instrument.',pitchStats.clipped,br,pitchStats.peak/100) or ''
     -- Reports are independent of interpretation, and preserve raw pitch even when bend output is disabled.
     local report_dir=R.GetResourcePath()..'/VocalExpressionReports'; R.RecursiveCreateDirectory(report_dir,0)
@@ -182,30 +167,27 @@ local function run(config)
       for _,x in ipairs(frames) do row(f,pack(x.t,x.t-a0,R.TimeMap2_timeToQN(project,x.t),x.rms,x.db,x.peak,x.zcr,x.hz,x.confidence,x.voiced and 1 or 0,x.rawmidi,x.pitch,x.outlier and 1 or 0,x.note,x.raw_cents,x.centered_cents,x.db-ref,x.guided_hz,x.guided_confidence,x.tracker_changed and 1 or 0,x.pitch and x.note and 100*(x.pitch-notes[x.note].pitch) or nil,#(x.candidates or {}),x.active and 1 or 0,x.segment,x.fast_db,x.macro_db,x.micro_db,x.attack_slope,x.transient_db,x.controls[1],x.controls[11],not multi and x.controls[cc] or nil,x.flux,x.centroid,x.hnr,string.format("%.9g",x.low_power),string.format("%.9g",x.mid_power),string.format("%.9g",x.high_power),x.onset and 1 or 0,x.offset and 1 or 0,x.consonant,x.reAttack and 1 or 0,x.controls[7],x.interpolated and 1 or 0,x.centered_render_cents)) end
     end)
     write(notepath,function(f)
-      f:write('note_index,start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,median_sung_midi,median_offset_cents,voiced_fraction,first_voiced_sec,last_voiced_sec,level_p75_dbfs,attack_peak_dbfs,attack_rise_ms,vibrato_hz,vibrato_half_depth_cents,vibrato_fit_score,vibrato_span_sec,gap_from_previous_sec,boundary_voiced_fraction,transition_candidate,amplitude_active_fraction,macro_mean_dbfs,micro_span_db,attack_slope_peak_db_per_sec,attack_transient_peak_db,observed_decay_drop_db,observed_decay_span_sec,observed_decay_rate_db_per_sec,release_candidate_sec,render_end_sec,acoustic_onset_sec,acoustic_offset_sec,consonant_score,legato_score,staccato_score,marcato_score,portamento_score,rearticulation_score,vibrato_cos_cents,vibrato_sin_cents,vibrato_origin_sec,vibrato_start_sec,vibrato_end_sec,source_channel,selected_cc\n')
-      for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score,v.cos_coeff,v.sin_coeff,v.origin,v.first,v.last,n.ch,cc)) end
+      f:write('note_index,start_sec,end_sec,start_qn,end_qn,midi_pitch,baseline_velocity,median_sung_midi,median_offset_cents,voiced_fraction,first_voiced_sec,last_voiced_sec,level_p75_dbfs,attack_peak_dbfs,attack_rise_ms,vibrato_hz,vibrato_half_depth_cents,vibrato_fit_score,vibrato_span_sec,gap_from_previous_sec,boundary_voiced_fraction,transition_candidate,amplitude_active_fraction,macro_mean_dbfs,micro_span_db,attack_slope_peak_db_per_sec,attack_transient_peak_db,observed_decay_drop_db,observed_decay_span_sec,observed_decay_rate_db_per_sec,release_candidate_sec,render_end_sec,acoustic_onset_sec,acoustic_offset_sec,consonant_score,legato_score,staccato_score,marcato_score,portamento_score,rearticulation_score,vibrato_cos_cents,vibrato_sin_cents,vibrato_origin_sec,vibrato_start_sec,vibrato_end_sec,source_channel,selected_cc,source_note_index,articulation_split,tuning_center_midi\n')
+      for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score,v.cos_coeff,v.sin_coeff,v.origin,v.first,v.last,n.ch,cc,n.source_note_index or i,n.split_kind or 0,n.tuning_center or n.center)) end
     end)
     write(stem..'_metadata.txt',function(f)
-      if reconstruction then
-        local a,s=reconstruction.alignment,reconstruction.stats
-        f:write('Reconstruction: continuous\nSource notes: ',#sourceNotes,'\nClean guide notes: ',reconstruction.guideCount,'\nGesture notes: ',#notes,'\nInterpolated pitch frames: ',reconstruction.bridged,'\nGuide estimated offset seconds: ',a.offset,'\nGuide estimated time scale: ',a.scale,'\nGuide correction applied: ',tostring(a.applied),'\nGuide score before/after: ',a.baseline,' / ',a.score,'\nGuide coverage before/after: ',a.baselineCoverage,' / ',a.coverage,'\nRange/acoustic/guide splits: ',s.rangeSplits,' / ',s.attackSplits,' / ',s.guideSplits,'\nDropped short frames: ',s.dropped,'\nUnguided gestures: ',s.unguided,'\n')
-      end
+      f:write('Articulation split enabled: ',tostring(config.split~=0 and release~='ring'),'\nSource notes: ',#sourceNotes,'\nOutput notes: ',#notes,'\nSplit source notes: ',splitStats.parents,'\nAttack splits: ',splitStats.attacks,'\nQuiet gap splits: ',splitStats.silences,'\nInterpolated pitch frames: ',bridged,'\n')
       f:write('Pitch reconstruction: dev; peak absolute cents: ',pitchStats.peak or 0,'\nOut-of-range pitch frames: ',pitchStats.clipped or 0,'\n')
       f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')
       f:write('Vocal Expression v0.4\nSource: ', R.GetMediaSourceFileName(src,''),'\nAudio item start/end sec: ',a0,' / ',a1,'\nSample rate: ',sr,'\nHop seconds: ',hop,'\nPitch window samples: ',win,'\nReference dBFS (voiced p95): ',ref,'\nGate dBFS: ',gate,'\nProfile: ',name,'\nCC: ',cc,'\nBend mode/range: ',mode,' / ',br,'\nVelocity blend: ',vb,'\nDynamic range dB: ',dr,'\nEnvelope mode: ',env,'\nEnvelope sigma fast/slow seconds: 0.025 / 0.150\nDynamics segments: ',segments,'\nDual CC11 neutral: 100; sensitivity: 2.5 units/dB; min/max 55/127\nRelease mode: ',release,'\nRing extra gate ms: ',tail,'\n')
     end)
     R.SetExtState('VocalExpression','last_frames',framepath,true)
-    local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir)..reconstructionSummary..rangeWarning,'Vocal Expression',4)
+    local ans=R.MB(string.format('Analyzed %d notes and %d frames.\nVoiced: %.1f%% of recording.\nReports saved in:\n%s\n\nCreate a new MIDI track? Original items remain unchanged.',#notes,#frames,100*voiced/#frames,report_dir)..splitSummary..rangeWarning,'Vocal Expression',4)
     if ans~=6 then cleanup(); return end
     unchanged()
     cleanup()
     R.Undo_BeginBlock2(project); undo_open=true
     local idx=R.CountTracks(project); R.InsertTrackAtIndex(idx,true); output_track=R.GetTrack(project,idx); check(output_track,'Could not create output track.')
     R.GetSetMediaTrackInfo_String(output_track,'P_NAME','VE | '..name..' | expressive MIDI',true)
-    local o0=continuous and a0 or math.min(m0,notes[1].s); local o1=continuous and a1 or m1; for _,n in ipairs(notes) do o1=math.max(o1,n.render_end) end; o1=o1+0.02
+    local o0=math.min(m0,notes[1].s); local o1=m1; for _,n in ipairs(notes) do o1=math.max(o1,n.render_end) end; o1=o1+0.02
     local item=R.CreateNewMIDIItemInProj(output_track,o0,o1,false); check(item,'Could not create MIDI item.')
     R.SetMediaItemInfo_Value(item,'C_BEATATTACHMODE',1); R.SetMediaItemInfo_Value(item,'B_LOOPSRC',0)
-    local take=R.GetActiveTake(item); R.GetSetMediaItemTakeInfo_String(take,'P_NAME','VE v0.4 | '..(continuous and 'continuous' or mode),true)
+    local take=R.GetActiveTake(item); R.GetSetMediaItemTakeInfo_String(take,'P_NAME','VE v0.4 | '..mode,true)
     R.MIDI_DisableSort(take)
     local function ppq(t) return R.MIDI_GetPPQPosFromProjTime(take,t) end
     local function send(t,kind,ch,a,b) check(R.MIDI_InsertCC(take,false,false,ppq(t),kind,ch,a,b),'MIDI controller insert failed.') end
@@ -230,7 +212,7 @@ local function run(config)
         local cents=safe_cents(init)
         local prev=notes[i-1]
         local last=prev and prev.frames[#prev.frames]
-        if last and init then
+        if last and init and not (n.split_kind and n.split_kind>0) then
           local a,b=last.pitch,init.pitch
           if mode=='centered' then
             local x=last.centered_render_cents or last.centered_cents
@@ -240,6 +222,12 @@ local function run(config)
           end
           local boundary=P.boundary(n.s,prev.render_end,last.t,a,init.t,b)
           cents=P.cents(boundary,n.pitch) or cents
+        end
+        if cents==nil and n.split_kind and n.split_kind>0 then
+          for _,f in ipairs(n.frames) do
+            if f.t>n.s+.08 then break end
+            cents=safe_cents(f); if cents~=nil then break end
+          end
         end
         local b=smooth(n.s,cents); bend(n.s,n.ch,b); lastbend=b; lastbend_t=n.s
       end
