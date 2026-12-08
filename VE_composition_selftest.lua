@@ -199,6 +199,20 @@ end
 local ok,err=xpcall(test,debug.traceback)
 os.remove(framePath); os.remove(notePath)
 assert(ok,err)
+local frames={}
+for _,value in ipairs({10,95,102,102,102,108}) do
+  frames[#frames+1]={render_cc1=value}
+end
+local phrase={{frames=frames}}
+local edits={{curves={}}}
+for _,curve in ipairs({false,M.points({32,48,64,80,96})}) do
+  local anchor=M.spreadAnchor(phrase,edits,1,curve)
+  assert(anchor==M.response(curve,102,0))
+  assert(M.response(curve,102,0,3,anchor)==anchor)
+end
+local center=M.spreadAnchor(phrase,edits,1)
+assert(M.response(nil,95,0,3,center)==81)
+assert(M.response(nil,108,0,3,center)==120)
 for i,value in ipairs({10,12,15}) do
   assert(M.response(nil,value,0,2,10)==({10,14,20})[i])
 end
