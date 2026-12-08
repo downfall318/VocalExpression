@@ -9,6 +9,7 @@ local initial=...
 local project=R.EnumProjects(-1,'')
 local path,notes,index,edits,tail
 local bendMode,profileSlot,responses,bendRange
+local spreads,floors
 local slots={'Track mapping','Library A','Library B','Library C','Library D'}
 local section='VocalExpressionComposer'
 local labels={'auto','sustain',table.unpack(M.labels)}
@@ -33,18 +34,29 @@ local function load(p)
   profileSlot=get('profileSlot')
   if profileSlot=='' then profileSlot=slots[1] end
   tail=math.max(0,math.min(2,tonumber(get('tail')) or 0))
-  responses={}
+  responses,spreads,floors={},{},{}
+  for _,key in ipairs({'velocity',1,11,7}) do
+    spreads[key]=math.max(0,math.min(16,tonumber(get('spread/'..key)) or 1))
+  end
   for _,key in ipairs({'velocity',1,11,7}) do responses[key]=M.decodeCurve(get('response/'..key)) end
   for i=1,#notes do
     local v,b,a,p,vel=get(i):match('^([%d%.]+),([%d%.]+),(%a+),([%-]?%d+),(%d+)$')
     notes[i].headCents,notes[i].tailCents=M.gesture(notes[i])
     edits[i]={vibrato=tonumber(v) or 1,bend=tonumber(b) or 1,art=a or 'auto',transpose=tonumber(p) or 0,velocity=tonumber(vel) or notes[i].baseline_velocity}
+    floors.velocity=math.min(floors.velocity or 127,notes[i].baseline_velocity)
+    for _,frame in ipairs(notes[i].frames) do
+      for _,cc in ipairs({1,11,7}) do
+        local value=M.controller(notes[i],frame,cc)
+        if value then floors[cc]=math.min(floors[cc] or 127,value) end
+      end
+    end
     edits[i].curves={}
     for _,cc in ipairs({1,11,7}) do
       local stored=get(i..'/cc'..cc)
       edits[i].curves[cc]=M.decodeCurve(stored)
     end
   end
+  for _,cc in ipairs({1,11,7}) do floors[cc]=floors[cc] or 0 end
 end
 local function choose()
   local ok,p=R.GetUserFileNameForRead(path or '','Choose VE frame report','.csv')
@@ -101,7 +113,7 @@ local function render()
   local pitchStats={}
   local start,finish=plan[1].setup,plan[1].finish
   for _,p in ipairs(plan) do
-    p.responses=responses
+    p.responses,p.spreads,p.floors=responses,spreads,floors
     p.bendMode=bendMode; p.bendRange=bendRange; p.pitchStats=pitchStats
     finish=math.max(finish,p.finish)
     local key=p.key
@@ -138,7 +150,7 @@ local function render()
       end)
       restore[p.ch]={}
       for cc in pairs(p.edit.curves) do restore[p.ch][cc]=({[1]=0,[11]=127,[7]=100})[cc] end
-      note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,M.response(responses.velocity,p.edit.velocity,1))
+      note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,floors.velocity))
     end
     R.MIDI_Sort(take)
     P.sampledBends(R,take)
@@ -332,23 +344,34 @@ local function open()
       button(328,y+44,96,global and 'Identity' or 'Restore',function() bank[key]=nil; persist() end)
       local status=bank[key] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC'
       if global then
+        button(430,y+44,132,string.format('Spread: %gx',spreads[key]),function()
+          local ok,input=R.GetUserInputs('Global spread',1,'Factor (0 to 16)',tostring(spreads[key]))
+          if not ok then return end
+          local factor=tonumber(input)
+          if not (factor and factor>=0 and factor<=16) then
+            R.MB('Enter a number from 0 to 16.','Global spread',0)
+            return
+          end
+          spreads[key]=factor
+          set('spread/'..key,tostring(factor))
+        end)
         local u=math.max(0,math.min(1,(gfx.mouse_x-x)/gw))
         local input=math.floor(minimum+u*(127-minimum)+.5)
-        status=string.format('In %d / Out %d',input,M.response(bank[key],input,minimum))
+        status=string.format('In %d / Out %d',input,M.response(bank[key],input,minimum,spreads[key],floors[key]))
       end
       local response=not global and responses[key]
-      if response then status='Gold: after global curve' end
-      text(435,y+51,status,soft,13)
+      if not global and (response or spreads[key]~=1) then status='Gold: after global curve' end
+      text(global and 572 or 435,y+51,status,soft,13)
       box(x,gy,gw,gh,bg); text(23,gy,'127',soft,12); text(35,gy+gh-13,tostring(minimum),soft,12)
       local points=bank[key]
       local function Y(v) return gy+gh*(1-(v-minimum)/(127-minimum)) end
-      local function trace(edited,color,remap)
+      local function trace(edited,color,remap,spread)
         local last
         gfx.set(table.unpack(color))
         for i=0,100 do
           local u=i/100
           local v=edited and M.curveValue(edited,u) or sample(u)
-          v=M.response(remap,v,minimum)
+          v=M.response(remap,v,minimum,spread,floors[key])
           if v and last then gfx.line(x+gw*(i-1)/100,Y(last),x+gw*u,Y(v),1) end
           last=v
         end
@@ -360,7 +383,7 @@ local function open()
         trace(points,mint)
         for _,p in ipairs(points) do box(x+gw*p.x/10000-3,Y(p.y)-3,6,6,mint) end
       end
-      if response then trace(points,{1,.79,.35},response) end
+      if response or spreads[key]~=1 then trace(points,{1,.79,.35},response,spreads[key]) end
       target(x,gy,gw,gh,function()
         if not bank[key] then
           if global then bank[key]=M.points({minimum,127})

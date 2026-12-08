@@ -199,6 +199,12 @@ end
 local ok,err=xpcall(test,debug.traceback)
 os.remove(framePath); os.remove(notePath)
 assert(ok,err)
+for i,value in ipairs({10,12,15}) do
+  assert(M.response(nil,value,0,2,10)==({10,14,20})[i])
+end
+assert(M.response(nil,100,0,2,10)==127)
+assert(M.response(nil,1,1,2,10)==1)
+assert(M.response(nil,nil,0,2,10)==nil)
 print('Cached reports, fitted vibrato, tempo scaling, channel allocation, persisted edits and graphical render passed.')
 local filter=dofile(dir..'VE_bend.lua')()
 assert(filter(0,35)==35 and filter(.01,120)==120)

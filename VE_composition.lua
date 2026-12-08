@@ -163,9 +163,14 @@ function M.curveValue(points,u)
   local l,r=points[a],points[b]
   return math.floor(l.y+(r.y-l.y)*(x-l.x)/(r.x-l.x)+.5)
 end
-function M.response(points,value,minimum)
-  if not value or not points then return value end
-  return math.max(minimum,M.curveValue(points,(value-minimum)/(127-minimum)))
+function M.response(points,value,minimum,spread,floorValue)
+  if not value then return end
+  if points then value=math.max(minimum,M.curveValue(points,(value-minimum)/(127-minimum))) end
+  if spread and spread~=1 and floorValue then
+    local anchor=M.response(points,floorValue,minimum)
+    value=clamp(math.floor(anchor+(value-anchor)*spread+.5),minimum,127)
+  end
+  return value
 end
 function M.controller(n,f,cc,curve,u)
   if curve then return M.curveValue(curve,u) end
@@ -237,7 +242,7 @@ function M.expression(p,emit)
     for _,cc in ipairs({1,11,7}) do
       local curve=edit.curves and edit.curves[cc]
       local value=M.controller(n,f,cc,curve,elapsed/dst)
-      value=M.response(p.responses and p.responses[cc],value,0)
+      value=M.response(p.responses and p.responses[cc],value,0,p.spreads and p.spreads[cc],p.floors and p.floors[cc])
       -- Channel reset values are already in output MIDI units.
       if k==0 and value==nil and p.restore then value=p.restore[cc] end
       send(cc,value)
