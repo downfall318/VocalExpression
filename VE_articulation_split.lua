@@ -10,7 +10,7 @@ end
 function M.split(notes,frames,hop,gate,sensitivity,events)
   local sens=max(0,min(1,sensitivity or .5))
   local minGate=.10-.04*sens
-  local out,stats={}, {attacks=0,silences=0,parents=0,recoveries=0}
+  local out,stats={}, {attacks=0,silences=0,parents=0,recoveries=0,soft=0}
   local cursor=1
   for index,n in ipairs(notes) do
     while frames[cursor] and frames[cursor].t<n.s do cursor=cursor+1 end
@@ -90,7 +90,7 @@ function M.split(notes,frames,hop,gate,sensitivity,events)
     end
     for _,e in ipairs(events or {}) do
       if e.t-.006-n.s>=minGate and n.e-e.t>=minGate then
-        candidates[#candidates+1]={s=e.t-.006,e=e.t,kind=1,score=80+math.min(15,e.score*.1),at=e.index,recovery=true}
+        candidates[#candidates+1]={s=e.t-.006,e=e.t,kind=1,score=e.soft and (20+e.score) or (80+math.min(15,e.score*.1)),at=e.index,recovery=not e.soft,soft=e.soft}
       end
     end
     -- Select strongest non-conflicting events. Silence has priority over
@@ -125,6 +125,7 @@ function M.split(notes,frames,hop,gate,sensitivity,events)
         add(c.s); start,kind=c.e,c.kind
         frames[c.at].split_attack=true
         if c.recovery then stats.recoveries=stats.recoveries+1 end
+        if c.soft then stats.soft=stats.soft+1 end
         if c.kind==1 then stats.attacks=stats.attacks+1 else stats.silences=stats.silences+1 end
       end
       add(n.e)
