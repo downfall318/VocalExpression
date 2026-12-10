@@ -5,6 +5,7 @@ local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local P=dofile(dir..'VE_pitch.lua')
 local M=dofile(dir..'VE_composition.lua')
 -- The inspector supplies its open report when launched as a module.
+local slide=dofile(dir..'VE_reattack.lua')
 local initial=...
 local project=R.EnumProjects(-1,'')
 local path,notes,index,edits,tail
@@ -50,9 +51,23 @@ local function load(p)
     edits[i].command=tonumber(get(i..'/command'))
     edits[i].drum=tonumber(get(i..'/drum'))
     edits[i].curves={}
-    for _,cc in ipairs({1,11,7}) do
+    local e,n=edits[i],notes[i]
+    e.defaultFit=analysis.bestFit
+    e.fitted={}
+    e.slide=get(i..'/slide')
+    e.margin=tonumber(get(i..'/margin')) or 15
+    e.manual=get(i..'/boundaries')
+    local lanes={1,11,7}
+    local custom=n.selected_cc
+    if custom and custom>0 and custom~=1 and custom~=7 and custom~=11 then lanes[#lanes+1]=custom end
+    for _,cc in ipairs(lanes) do
       local stored=get(i..'/cc'..cc)
       edits[i].curves[cc]=M.decodeCurve(stored)
+      if analysis.bestFit and stored=='' then
+        edits[i].curves[cc]=M.recordedFit(n.frames,n.start_sec,n.end_sec,function(f) return f.project_sec end,
+          function(f) return M.controller(n,f,cc) end)
+        e.fitted[cc]=e.curves[cc]~=nil
+      end
     end
   end
   for _,key in ipairs({'velocity',1,11,7}) do
@@ -118,6 +133,23 @@ local function choosePitch(title,current,apply)
   if pitch and pitch%1==0 and pitch>=0 and pitch<=127 then apply(pitch)
   else R.MB('Enter a whole MIDI pitch from 0 to 127.',title,0) end
 end
+local function boundaries(n,e)
+  if e.slide=='Manual' then
+    local offsets={}
+    for ms in e.manual:gmatch('%S+') do offsets[#offsets+1]=tonumber(ms)/1000 end
+    return offsets
+  elseif e.slide=='First' or e.slide=='Threshold' then
+    if e.cachedMode~=e.slide or e.cachedMargin~=e.margin then
+      e.detected=slide.detect(n,e.slide,e.margin,M.vibrato)
+      e.cachedMode,e.cachedMargin=e.slide,e.margin
+    end
+    return e.detected
+  end
+  return {}
+end
+local function splits(n,e,duration)
+  return slide.times(boundaries(n,e),n.end_sec-n.start_sec,duration,M.sourceTime)
+end
 local function render()
   local dest=destination()
   local plan=M.plan(notes,edits,function(q) return R.TimeMap2_QNToTime(project,q) end,tail,function(n,edit)
@@ -168,7 +200,16 @@ local function render()
       restore[p.ch]={}
       for cc in pairs(p.edit.curves) do restore[p.ch][cc]=({[1]=0,[11]=127,[7]=100})[cc] end
       if p.edit.command then note(p.s,math.min(p.e,p.s+.025),p.ch,p.edit.command,64) end
-      note(p.s,p.finish,p.ch,p.pitch,M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,anchors.velocity))
+      local start=p.s
+      local velocity=M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,anchors.velocity)
+      for _,offset in ipairs(splits(p.n,p.edit,p.e-p.s)) do
+        local cut=p.s+offset
+        local tick=math.floor(ppq(cut)+.5)
+        if tick>math.floor(ppq(start)+.5) and tick<math.floor(ppq(p.e)+.5) then
+          note(start,cut,p.ch,p.pitch,velocity); start=cut
+        end
+      end
+      note(start,p.finish,p.ch,p.pitch,velocity)
     end
     R.MIDI_Sort(take)
     P.sampledBends(R,take)
@@ -300,7 +341,54 @@ local function open()
       button(26,y+126,205,'Articulation: '..(e.art=='auto' and ('Auto / '..(M.articulation(n) or 'sustain')) or e.art),function() e.art=menu(labels,e.art) or e.art; save() end)
       local function edge(v) return v and string.format('%+.0fc',v) or '--' end
       text(244,y+133,'Entry '..edge(n.headCents)..'    Ending '..edge(n.tailCents)..(n.vibrato_hz and string.format('    Vibrato %.1f Hz',n.vibrato_hz) or ''),soft)
+    elseif tab=='Slide' then
+      local mode=e.slide~='' and e.slide or 'Off'
+      button(26,y+44,144,'Split: '..mode,function()
+        local choice=menu({'Off','First','Threshold','Manual'},mode)
+        if choice then e.slide=choice; set(index..'/slide',choice) end
+      end)
+      button(178,y+44,148,'Threshold: '..e.margin..' cents',function()
+        local ok,v=R.GetUserInputs('Slide threshold',1,'Cents past semitone boundary (0-49)',tostring(e.margin))
+        if not ok then return end
+        v=tonumber(v)
+        if not v or not(v>=0 and v<=49) then R.MB('Enter 0 to 49 cents.','Slide threshold',0); return end
+        e.margin=v; set(index..'/margin',tostring(v))
+      end)
+      button(334,y+44,195,'Preview noise rhythm',function()
+        local duration=R.TimeMap2_QNToTime(project,n.end_qn)-R.TimeMap2_QNToTime(project,n.start_qn)
+        local folder=R.GetResourcePath()..'/VocalExpressionReports'
+        R.RecursiveCreateDirectory(folder,0)
+        local filename=folder..'/preview-'..R.genGuid()..'.wav'
+        local f=assert(io.open(filename,'wb'))
+        local ok,err=pcall(slide.writePreview,f,splits(n,e,duration),duration)
+        local closed,msg=f:close()
+        if not ok or not closed then os.remove(filename); error(err or msg) end
+        R.atexit(function() os.remove(filename) end)
+        R.OpenMediaExplorer(filename,true)
+      end)
+      local offsets=boundaries(n,e)
+      local positions={}
+      for _,t in ipairs(offsets) do positions[#positions+1]=string.format('%.3f',1000*t) end
+      box(26,y+105,w-52,6,control)
+      for _,t in ipairs(offsets) do box(26+(w-52)*t/(n.end_sec-n.start_sec),y+102,2,12,mint) end
+      text(26,y+86,string.format('Note %d    %d splits    Source offsets in ms',index,#positions),ink)
+      button(26,y+116,220,'Edit boundaries...',function()
+        local ok,input=R.GetUserInputs('Manual slide boundaries',1,'Source ms separated by spaces',table.concat(positions,' '))
+        if not ok then return end
+        local prev=0
+        for token in input:gmatch('%S+') do
+          local ms=tonumber(token)
+          if not ms or not(ms>prev and ms<(n.end_sec-n.start_sec)*1000) then
+            R.MB('Use increasing offsets strictly inside the note.','Manual slide boundaries',0); return
+          end
+          prev=ms
+        end
+        e.slide,e.manual='Manual',input
+        set(index..'/slide',e.slide); set(index..'/boundaries',input)
+      end)
+      button(255,y+116,120,'Back to routing',function() tab='Routing' end)
     elseif tab=='Routing' then
+      button(282,y+114,240,'Pitch-slide reattack...',function() tab='Slide' end)
       local pitch=n.midi_pitch
       text(26,y+42,string.format('Note %d    Input %s (%d)    Output %s (%d)',index,pitchName(pitch),pitch,pitchName(outputPitch(n,e)),outputPitch(n,e)),ink)
       button(26,y+70,148,drumMode and 'Drum kit: on' or 'Drum kit: off',function()
@@ -328,7 +416,8 @@ local function open()
       local bank=global and responses or e.curves
       local minimum=key=='velocity' and 1 or 0
       local function persist()
-        set(global and ('response/'..key) or (index..'/cc'..key),M.encodeCurve(bank[key]))
+        if not global then e.fitted[key]=false end
+        set(global and ('response/'..key) or (index..'/cc'..key),(e.defaultFit and not global and not bank[key]) and 'recorded' or M.encodeCurve(bank[key]))
         anchors[key]=M.spreadAnchor(notes,edits,key,responses[key])
       end
       local dst=R.TimeMap2_QNToTime(project,n.end_qn)-R.TimeMap2_QNToTime(project,n.start_qn)
@@ -395,7 +484,7 @@ local function open()
         elseif shape then bank[key]=M.points(shapes[shape]); persist() end
       end)
       button(328,y+44,96,global and 'Identity' or 'Restore',function() bank[key]=nil; persist() end)
-      local status=bank[key] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC'
+      local status=not global and e.fitted[key] and 'Best fit' or bank[key] and 'Edited' or sample(.5) and 'Recorded' or 'No recorded CC'
       if global then
         button(430,y+44,132,string.format('Spread: %gx',spreads[key]),function()
           local ok,input=R.GetUserInputs('Global spread',1,'Factor (0 to 16)',tostring(spreads[key]))

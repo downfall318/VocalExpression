@@ -5,6 +5,7 @@
 local R=reaper
 local dir=debug.getinfo(1,'S').source:sub(2):match('^(.*[/\\])')
 local D=dofile(dir..'VE_core.lua'); local E=dofile(dir..'VE_dynamics.lua'); local profiles=dofile(dir..'VE_profiles.lua'); local T=dofile(dir..'VE_decay.lua')
+local composition=dofile(dir..'VE_composition.lua')
 local acoustic=dofile(dir..'VE_acoustics.lua')
 local newBend=dofile(dir..'VE_bend.lua')
 local P=dofile(dir..'VE_pitch.lua')
@@ -161,6 +162,7 @@ local function run(config)
       for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score,v.cos_coeff,v.sin_coeff,v.origin,v.first,v.last,n.ch,cc)) end
     end)
     write(stem..'_metadata.txt',function(f)
+      f:write('Controller curves: best fit\n')
       f:write('Peak absolute bend (cents): ',pitchStats.peak or 0,'\nOut-of-range pitch frames: ',pitchStats.clipped or 0,'\n')
       f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')
       f:write('Vocal Expression v0.4\nSource: ', R.GetMediaSourceFileName(src,''),'\nAudio item start/end sec: ',a0,' / ',a1,'\nSample rate: ',sr,'\nHop seconds: ',hop,'\nPitch window samples: ',win,'\nReference dBFS (voiced p95): ',ref,'\nGate dBFS: ',gate,'\nProfile: ',name,'\nCC: ',cc,'\nBend mode/range: ',mode,' / ',br,'\nVelocity blend: ',vb,'\nDynamic range dB: ',dr,'\nEnvelope mode: ',env,'\nEnvelope sigma fast/slow seconds: 0.025 / 0.150\nDynamics segments: ',segments,'\nDual CC11 neutral: 100; sensitivity: 2.5 units/dB; min/max 55/127\nRelease mode: ',release,'\nRing extra gate ms: ',tail,'\n')
@@ -183,14 +185,40 @@ local function run(config)
     local function bend(t,ch,cents)
       local v=P.encode(cents,br); send(t,0xE0,ch,v%128,math.floor(v/128))
     end
+    local linearTicks={}
+    local function insertFit(n,cc,points)
+      local duration=n.e-n.s
+      local stop=math.min(n.e,n.render_end)
+      local first=math.floor(ppq(n.s)+.5)
+      local last=math.max(first,math.floor(ppq(stop)+.5)-1)
+      local ticks,values={},{}
+      for _,point in ipairs(points) do
+        local t=n.s+duration*point.x/10000
+        local tick=math.floor(ppq(t)+.5)
+        if tick>=last then break end
+        if values[tick]==nil then ticks[#ticks+1]=tick end
+        values[tick]=point.y
+      end
+      ticks[#ticks+1]=last
+      values[last]=last==first and points[1].y or composition.curveValue(points,(stop-n.s)/duration)
+      local lane=n.ch*128+cc
+      linearTicks[lane]=linearTicks[lane] or {}
+      for i,tick in ipairs(ticks) do
+        check(R.MIDI_InsertCC(take,false,false,tick,0xB0,n.ch,cc,values[tick]),'MIDI curve insert failed.')
+        linearTicks[lane][tick]=i<#ticks
+      end
+    end
     for i,n in ipairs(notes) do
       local vel=n.vel
       if vb>0 and n.attack_peak then vel=math.floor(vel*(1-vb)+D.dynamic(n.attack_peak,ref,dr,profile.low,profile.high)*vb+0.5) end
       vel=D.clamp(vel,1,127)
-      local lastcc,lastcc_t={},{}; local lastbend,lastbend_t=nil,-math.huge
+      local lastbend,lastbend_t=nil,-math.huge
       local init=n.frames[1]; local initdb=init and init.db or ref-dr
       local initial=init and init.controls or E.controls({db=initdb},ref,dr,profile,cc,env)
-      for k,val in pairs(initial) do send(n.s,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,n.s end
+      for k,val in pairs(initial) do
+        local fit=composition.recordedFit(n.frames,n.s,n.e,function(f) return f.t end,function(f) return f.controls[k] end)
+        if fit then insertFit(n,k,fit) else send(n.s,0xB0,n.ch,k,val) end
+      end
       local smooth=newBend()
       local function safe_cents(f)
         if not f or not P.valid(f.pitch) then return nil end
@@ -203,7 +231,6 @@ local function run(config)
       end
       for _,f in ipairs(n.frames) do
         if f.t>n.s+0.0001 and f.t<n.render_end then
-          for k,val in pairs(f.controls) do if lastcc[k]==nil or math.abs(val-lastcc[k])>=2 or (val~=lastcc[k] and f.t-lastcc_t[k]>=0.05) then send(f.t,0xB0,n.ch,k,val); lastcc[k],lastcc_t[k]=val,f.t end end
           if mode~='off' then
             local b=smooth(f.t,safe_cents(f))
             if (b==0 and lastbend~=0 or math.abs(b-lastbend)>=3 or (math.abs(b-lastbend)>0.5 and f.t-lastbend_t>=0.05)) then bend(f.t,n.ch,b); lastbend,lastbend_t=b,f.t end
@@ -213,7 +240,17 @@ local function run(config)
       check(R.MIDI_InsertNote(take,false,false,ppq(n.s),ppq(n.render_end),n.ch,n.pitch,vel,true),'MIDI note insert failed.')
       if mode~='off' and (not notes[i+1] or notes[i+1].s>n.render_end+0.002) then bend(n.render_end+0.001,n.ch,0) end
     end
-    R.MIDI_Sort(take); P.sampledBends(R,take); R.UpdateItemInProject(item); R.Undo_EndBlock2(project,'VE: create expressive MIDI',-1); undo_open=false; output_track=nil
+    R.MIDI_Sort(take)
+    local _,_,count=R.MIDI_CountEvts(take)
+    for i=0,count-1 do
+      local ok,_,_,tick,status,ch,cc=R.MIDI_GetCC(take,i)
+      if ok and status==0xB0 then
+        local lane=linearTicks[ch*128+cc]
+        local shape=lane and lane[tick] and 1 or 0
+        check(R.MIDI_SetCCShape(take,i,shape,0,true),'Could not set controller interpolation.')
+      end
+    end
+    P.sampledBends(R,take); R.UpdateItemInProject(item); R.Undo_EndBlock2(project,'VE: create expressive MIDI',-1); undo_open=false; output_track=nil
     R.UpdateArrange(); R.MB('Created expressive MIDI on a new track.\n\nFrame report:\n'..framepath..'\n\nNote report:\n'..notepath..'\n\nOpen VE_Expression_Inspector.lua to inspect these reports.','Vocal Expression',0)
   end
   local function step()

@@ -40,6 +40,7 @@ function M.load(path)
     for line in meta:lines() do
       local cc=tonumber(line:match('^CC:%s*(%d+)'))
       if cc then settings.cc=cc end
+      if line=='Controller curves: best fit' then settings.bestFit=true end
       local mode,range=line:match('^Bend mode/range:%s*(%a+)%s*/%s*(%d+)')
       range=tonumber(range)
       if range and range>=1 and range<=24 then
@@ -153,6 +154,22 @@ function M.fitCurve(points,tolerance)
   local result={}
   for i,p in ipairs(points) do if keep[i] then result[#result+1]=p end end
   return result
+end
+-- Fit each measured lane independently, holding its first/last recorded value
+-- at the note edges. Reports retain the original frame values.
+function M.recordedFit(frames,start,finish,timeOf,valueOf)
+  local points={}
+  for _,f in ipairs(frames) do
+    local value=valueOf(f)
+    if value==nil then return end
+    local x=clamp(math.floor(10000*(timeOf(f)-start)/(finish-start)+.5),0,10000)
+    if #points>0 and points[#points].x==x then points[#points].y=value
+    else points[#points+1]={x=x,y=value} end
+  end
+  if #points==0 then return end
+  if points[1].x>0 then table.insert(points,1,{x=0,y=points[1].y}) end
+  if points[#points].x<10000 then points[#points+1]={x=10000,y=points[#points].y} end
+  return M.fitCurve(points,2)
 end
 function M.encodeCurve(points)
   local fields={}
@@ -303,7 +320,7 @@ function M.expression(p,emit)
       send(cc,value)
     end
     if f and n.selected_cc and n.selected_cc>0 and n.selected_cc~=1 and n.selected_cc~=7 and n.selected_cc~=11 then
-      send(n.selected_cc,f.render_selected_cc)
+      send(n.selected_cc,M.controller(n,f,n.selected_cc,edit.curves and edit.curves[n.selected_cc],elapsed/dst))
     end
     local pitch=frameCents(p,f)
     local cents

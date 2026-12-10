@@ -207,6 +207,34 @@ local function test()
   input(''); click(420,349)
   click(530,450)
   assert(events[#events][7]==36)
+  click(350,393) -- slide editor
+  input('100 250'); click(70,392)
+  local before=#events
+  click(530,450)
+  assert(#events==before+5) -- first note, command, three gates
+  for i=before+3,before+4 do
+    assert(events[i][5]==events[i+1][4] and events[i][7]==36)
+  end
+  local slide=dofile(dir..'VE_reattack.lua')
+  local vocal={start_sec=0,end_sec=.4,frames={}}
+  for i,pitch in ipairs({60,60.55,60.58,60.7,61.2,61.48,61.3}) do
+    vocal.frames[i]={project_sec=(i-1)*.04,accepted_midi=pitch}
+  end
+  local early=slide.detect(vocal,'First',15,M.vibrato)
+  local late=slide.detect(vocal,'Threshold',15,M.vibrato)
+  assert(#early==1 and #late==1 and early[1]<.04 and late[1]>.08)
+  for _,f in ipairs(vocal.frames) do f.accepted_midi=121-f.accepted_midi end
+  assert(math.abs(slide.detect(vocal,'First',15,M.vibrato)[1]-early[1])<1e-9)
+  vocal.frames[3].accepted_midi=nil
+  assert(#slide.detect(vocal,'First',15,M.vibrato)==0)
+  local times=slide.times(early,.4,1.2,M.sourceTime)
+  assert(math.abs(M.sourceTime(times[1],.4,1.2)-early[1])<1e-8)
+  local wav=assert(io.tmpfile())
+  slide.writePreview(wav,{.1,.25},.4)
+  wav:seek('set')
+  local data=wav:read('*a'); wav:close()
+  assert(data:sub(1,4)=='RIFF' and string.unpack('<I4',data,41)==#data-44)
+  assert(data:byte(45+2204)==128 and data:byte(45+2205)~=128)
   local points=M.points({5,20,35,80,35})
   local fit=M.fitCurve(points,2)
   assert(#fit==4)

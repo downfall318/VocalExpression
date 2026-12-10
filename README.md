@@ -16,6 +16,16 @@ Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Tr
 3. Run **VE_Analyze_and_Render**, choose the expression settings, and click **Analyze**. You can render immediately or edit the saved analysis first.
 4. Run **VE_Expression_Inspector** and click **Compose**. Select a piano-roll note to edit it, then select your instrument track in REAPER and click **Render new MIDI take**.
 
+## Pitch-slide reattacks
+
+In Compose, select a note and open **Routing → Pitch-slide reattack**. Choose **First** to place an attack when the sung pitch crosses the midpoint between semitones. Choose **Threshold** to place it when the pitch travels the specified number of cents beyond that midpoint. Both methods require the slide to reach the threshold. The detector subtracts fitted vibrato and handles rising and falling slides.
+
+**Preview noise rhythm** plays a short white-noise burst at the note onset and at each proposed split. **Edit boundaries** lets you add, move, or remove attacks using milliseconds from the start of the source note. The preview and render follow the current project tempo. Reattacks retrigger the selected output pitch while its pitch bend and controller envelopes continue. Each note starts with reattacks off.
+
+## Fitted controller curves
+
+Analyze and Render fits each active controller lane independently with a two-unit tolerance at the recorded samples. The initial MIDI take uses editable linear CC points with a held endpoint. Newly analyzed reports open in Compose with fitted curves. The frame report retains the recorded values, and **Curves → Restore** recovers the original lane for CC1, CC11, or CC7. Existing reports retain their previous behavior.
+
 ## Pitch bend range
 
 Set the same range in Vocal Expression and the instrument. The range is the number of semitones from the center to either end of the pitch wheel. For a one-semitone rise, VE sends half of the upward wheel travel at ±2 or one twelfth at ±12. VE does not send a sensitivity RPN to configure the instrument.
