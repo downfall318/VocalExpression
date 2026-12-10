@@ -1,7 +1,7 @@
 -- Source-time offsets stay attached to the vocal when the project tempo changes.
 local M={}
 function M.detect(n,method,margin,vibrato)
-  local cuts={}
+  local cuts,targets={},{}
   local previous,t0,anchor,pending
   for _,f in ipairs(n.frames) do
     local t=f.project_sec-n.start_sec
@@ -26,14 +26,38 @@ function M.detect(n,method,margin,vibrato)
           local edge=level+direction*margin/100
           if (pitch-edge)*direction<0 then break end
           local at=method=='First' and pending.time or crossing(edge)
-          if at>0 and at<n.end_sec-n.start_sec and (#cuts==0 or at>cuts[#cuts]) then cuts[#cuts+1]=at end
+          if at>0 and at<n.end_sec-n.start_sec and (#cuts==0 or at>cuts[#cuts]) then
+            cuts[#cuts+1]=at
+            targets[#cuts]=anchor+direction
+          end
           anchor,pending=anchor+direction,nil
         end
       end
       previous,t0=pitch,t
     else previous,t0,pending=nil,nil,nil end
   end
-  return cuts
+  return cuts,targets
+end
+
+-- A manually positioned gate takes the first voiced pitch inside that gate.
+function M.manualPitches(n,offsets,vibrato)
+  local result={}
+  local frame=1
+  for i,offset in ipairs(offsets) do
+    local stop=n.start_sec+(offsets[i+1] or n.end_sec-n.start_sec)
+    while n.frames[frame] and n.frames[frame].project_sec<n.start_sec+offset do frame=frame+1 end
+    local j=frame
+    while n.frames[j] and n.frames[j].project_sec<stop do
+      local f=n.frames[j]
+      if f.accepted_midi and f.accepted_midi>=0 and f.accepted_midi<=127 then
+        result[i]=math.floor(f.accepted_midi-vibrato(n,f.project_sec)/100+.5)
+        break
+      end
+      j=j+1
+    end
+    result[i]=result[i] or result[i-1] or n.midi_pitch
+  end
+  return result
 end
 
 function M.times(offsets,source,dest,sourceTime)

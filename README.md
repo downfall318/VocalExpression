@@ -11,7 +11,7 @@ Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Tr
 
 ## Quick start
 
-1. Keep the Lua files in one folder. In REAPER’s **Actions → Show action list**, choose **New action → Load ReaScript** and load `VE_Analyze_and_Render.lua` and `VE_Expression_Inspector.lua`.
+1. Keep the Lua files and the macOS/Linux preview helper `VE_preview.sh` in one folder. In REAPER’s **Actions → Show action list**, choose **New action → Load ReaScript** and load `VE_Analyze_and_Render.lua` and `VE_Expression_Inspector.lua`.
 2. Align the original vocal audio (or the corrected vocal audio) with its corrected, monophonic MIDI transcription. Stop playback and select both items.
 3. Run **VE_Analyze_and_Render**, choose the expression settings, and click **Analyze**. You can render immediately or edit the saved analysis first.
 4. Run **VE_Expression_Inspector** and click **Compose**. Select a piano-roll note to edit it, then select your instrument track in REAPER and click **Render new MIDI take**.
@@ -20,7 +20,11 @@ Vocal Expression combines corrected MIDI notes from Melodyne (or another MIDI Tr
 
 In Compose, select a note and open **Routing → Pitch-slide reattack**. Choose **First** to place an attack when the sung pitch crosses the midpoint between semitones. Choose **Threshold** to place it when the pitch travels the specified number of cents beyond that midpoint. Both methods require the slide to reach the threshold. The detector subtracts fitted vibrato and handles rising and falling slides.
 
-**Preview noise rhythm** plays a short white-noise burst at the note onset and at each proposed split. **Edit boundaries** lets you add, move, or remove attacks using milliseconds from the start of the source note. The preview and render follow the current project tempo. Reattacks retrigger the selected output pitch while its pitch bend and controller envelopes continue. Each note starts with reattacks off.
+**Preview noise rhythm** plays one pass per press, with a noise burst at the onset and at each split. Press again to restart. With SWS installed the preview uses REAPER’s audio output. Otherwise it uses the desktop audio device (on Linux it needs paplay, pw-play, or aplay). **Edit boundaries** lets you add, move, or remove attacks using milliseconds from the start of the source note. The preview and render follow the current project tempo. Each detected split starts a MIDI note on the semitone reached by the slide. Manual splits use the first voiced pitch inside the new segment, carrying the previous pitch through unvoiced segments. Transposition applies to all segments, and the renderer recenters pitch bends at each change of MIDI key. Each note starts with reattacks off.
+
+## Layered drum keys
+
+In **Routing**, enable **Drum kit** and enter one or more space-separated MIDI keys under **Map input**. For example, `36 42` plays kick and closed hi-hat together on a General MIDI kit. **Note override** replaces the entire list for that note. Clear it to use the global map again. Slide segments look up the drum map for their own pitch.
 
 ## Fitted controller curves
 

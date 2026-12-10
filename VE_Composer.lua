@@ -25,13 +25,22 @@ end
 local function set(key,value)
   R.SetProjExtState(project,section,report(key),value)
 end
+local function drumKeys(input)
+  local keys,seen={},{}
+  for token in input:gmatch('%S+') do
+    local key=tonumber(token)
+    if not key or key%1~=0 or key<0 or key>127 then return nil,'Enter MIDI keys 0 to 127 separated by spaces.' end
+    if not seen[key] then keys[#keys+1]=key; seen[key]=true end
+  end
+  if #keys>0 then return keys end
+end
 local function load(p)
   local ok,result,analysis=pcall(M.load,p)
   if not ok then R.MB(tostring(result),'Could not load expression',0); return end
   path,notes,index,edits=p,result,1,{}
   drumMode=get('drumMode')=='1'
   drumMap={}
-  for pitch=0,127 do drumMap[pitch]=tonumber(get('drum/'..pitch)) end
+  for pitch=0,127 do drumMap[pitch]=drumKeys(get('drum/'..pitch)) end
   bendMode=get('bendMode')
   if bendMode~='Raw' and bendMode~='Off' and bendMode~='Centered' then bendMode=analysis.bendMode or 'Centered' end
   bendRange=tonumber(get('bendRange')) or analysis.bendRange or 2
@@ -49,7 +58,7 @@ local function load(p)
     notes[i].headCents,notes[i].tailCents=M.gesture(notes[i])
     edits[i]={vibrato=tonumber(v) or 1,bend=tonumber(b) or 1,art=a or 'auto',transpose=tonumber(p) or 0,velocity=tonumber(vel) or notes[i].baseline_velocity}
     edits[i].command=tonumber(get(i..'/command'))
-    edits[i].drum=tonumber(get(i..'/drum'))
+    edits[i].drum=drumKeys(get(i..'/drum'))
     edits[i].curves={}
     local e,n=edits[i],notes[i]
     e.defaultFit=analysis.bestFit
@@ -121,9 +130,20 @@ local function articulation(n,edit)
   if edit.art=='auto' then return M.articulation(n) or 'sustain' end
   return edit.art
 end
-local function outputPitch(n,e)
-  if drumMode then return e.drum or drumMap[n.midi_pitch] or n.midi_pitch+e.transpose end
-  return n.midi_pitch+e.transpose
+local function outputKeys(n,e,source)
+  source=math.max(0,math.min(127,source or n.midi_pitch))
+  if drumMode then
+    local mapped=e.drum or drumMap[source]
+    if mapped then return mapped end
+  end
+  return {math.max(0,math.min(127,source+e.transpose))}
+end
+local function chooseKeys(title,current,apply)
+  local ok,input=R.GetUserInputs(title,1,'MIDI keys separated by spaces (blank clears)',table.concat(current or {},' '))
+  if not ok then return end
+  local keys,err=drumKeys(input)
+  if err then R.MB(err,title,0); return end
+  apply(keys)
 end
 local function choosePitch(title,current,apply)
   local ok,value=R.GetUserInputs(title,1,'MIDI pitch 0-127 (blank clears)',tostring(current or ''))
@@ -135,21 +155,90 @@ local function choosePitch(title,current,apply)
 end
 local function boundaries(n,e)
   if e.slide=='Manual' then
-    local offsets={}
-    for ms in e.manual:gmatch('%S+') do offsets[#offsets+1]=tonumber(ms)/1000 end
-    return offsets
+    if e.cachedManual~=e.manual then
+      local offsets={}
+      for ms in e.manual:gmatch('%S+') do offsets[#offsets+1]=tonumber(ms)/1000 end
+      e.manualOffsets,e.manualTargets=offsets,slide.manualPitches(n,offsets,M.vibrato)
+      e.cachedManual=e.manual
+    end
+    return e.manualOffsets,e.manualTargets
   elseif e.slide=='First' or e.slide=='Threshold' then
     if e.cachedMode~=e.slide or e.cachedMargin~=e.margin then
-      e.detected=slide.detect(n,e.slide,e.margin,M.vibrato)
+      e.detected,e.targets=slide.detect(n,e.slide,e.margin,M.vibrato)
       e.cachedMode,e.cachedMargin=e.slide,e.margin
     end
-    return e.detected
+    return e.detected,e.targets
   end
   return {}
+end
+local function segments(n,e)
+  local offsets,targets=boundaries(n,e)
+  local first=n.midi_pitch
+  if #offsets>0 then
+    if e.firstBoundary~=offsets[1] then
+      e.firstPitch=slide.manualPitches(n,{0,offsets[1]},M.vibrato)[1]
+      e.firstBoundary=offsets[1]
+    end
+    first=e.firstPitch
+  end
+  local result={{offset=0,source=first,keys=outputKeys(n,e,first)}}
+  for i,t in ipairs(offsets) do
+    result[#result+1]={offset=t,source=targets[i],keys=outputKeys(n,e,targets[i])}
+  end
+  return result
 end
 local function splits(n,e,duration)
   return slide.times(boundaries(n,e),n.end_sec-n.start_sec,duration,M.sourceTime)
 end
+local preview
+local function stopPreview()
+  if not preview then return end
+  if preview.id then
+    R.Xen_StopSourcePreview(preview.id)
+    os.remove(preview.file)
+  else
+    os.remove(preview.file..'.play')
+  end
+  preview=nil
+end
+local function playPreview(filename)
+  stopPreview()
+  if R.Xen_StartSourcePreview and R.Xen_StopSourcePreview then
+    local source=assert(R.PCM_Source_CreateFromFile(filename),'Could not open the rhythm preview.')
+    local id=R.Xen_StartSourcePreview(source,1,false)
+    assert(id and id>=0,'Could not start the rhythm preview.')
+    preview={id=id,file=filename}
+  else
+    local function arg(s) return '"'..s:gsub('"','\\"')..'"' end
+    local command
+    if R.GetOS():match('Win') then
+      -- SoundPlayer uses the Windows desktop output and plays the WAV once.
+      local wave="'"..filename:gsub("'","''").."'"
+      local script=[[
+        $marker=$wave+'.play'
+        $player=New-Object System.Media.SoundPlayer $wave
+        try {
+          if ([IO.File]::Exists($marker)) {
+            $player.Load()
+            $seconds=([IO.FileInfo]$wave).Length/22050.0
+            if ([IO.File]::Exists($marker)) {
+              $player.Play()
+              $clock=[Diagnostics.Stopwatch]::StartNew()
+              while ($clock.Elapsed.TotalSeconds -lt $seconds -and [IO.File]::Exists($marker)) { Start-Sleep -Milliseconds 15 }
+            }
+          }
+        } finally { $player.Stop(); $player.Dispose(); [IO.File]::Delete($marker); [IO.File]::Delete($wave) }
+      ]]
+      command='powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -Command '..arg('$wave='..wave..'; '..script)
+    else
+      command='/bin/sh '..arg(dir..'VE_preview.sh')..' '..arg(filename)
+    end
+    assert(io.open(filename..'.play','wb')):close()
+    preview={file=filename}
+    assert(R.ExecProcess(command,-2),'Could not launch the rhythm preview.')
+  end
+end
+if R.atexit then R.atexit(stopPreview) end
 local function render()
   local dest=destination()
   local plan=M.plan(notes,edits,function(q) return R.TimeMap2_QNToTime(project,q) end,tail,function(n,edit)
@@ -161,12 +250,8 @@ local function render()
     p.responses,p.spreads,p.anchors=responses,spreads,anchors
     p.bendMode=bendMode; p.bendRange=bendRange; p.pitchStats=pitchStats
     finish=math.max(finish,p.finish)
-    local key=p.key
-    p.pitch=outputPitch(p.n,p.edit)
-    if p.edit.command then
-      assert(p.edit.command~=p.pitch and p.edit.command~=key,'Command note collides with the output pitch or keyswitch.')
-    end
-    if key then assert(key~=p.pitch,'Keyswitch collides with a played pitch.') end
+    p.pitch=p.n.midi_pitch+p.edit.transpose
+    assert(not p.edit.command or p.edit.command~=p.key,'Command note collides with keyswitch.')
   end
   local track
   R.Undo_BeginBlock2(project)
@@ -193,23 +278,57 @@ local function render()
       p.restore=restore[p.ch]
       local key=p.key
       if key then note(p.setup,math.min(p.e,p.s+.025),p.ch,key,64) end
+      local parts=segments(p.n,p.edit)
+      local offsets={}
+      for i=2,#parts do offsets[#offsets+1]=parts[i].offset end
+      local times=slide.times(offsets,p.n.end_sec-p.n.start_sec,p.e-p.s,M.sourceTime)
+      local function gate(time,part)
+        local shift=drumMode and part.source-p.n.midi_pitch or part.keys[1]-p.pitch
+        return {time=time,tick=math.floor(ppq(time)+.5),keys=part.keys,shift=shift}
+      end
+      local gates={gate(p.s,parts[1])}
+      local endTick=math.floor(ppq(p.e)+.5)
+      for i,elapsed in ipairs(times) do
+        local g=gate(p.s+elapsed,parts[i+1])
+        if g.tick>=gates[1].tick and g.tick<endTick then
+          if gates[#gates].tick==g.tick then
+            g.time=gates[#gates].time; gates[#gates]=g
+          else gates[#gates+1]=g end
+        end
+      end
+      -- Rebase the unclipped vocal bend whenever a new MIDI key takes over.
+      local gateIndex,lastCents=1,0
+      local function bendAt(t,cents,shift)
+        local v=P.encode(cents-100*shift,bendRange,pitchStats)
+        assert(R.MIDI_InsertCC(take,false,false,ppq(t),0xE0,p.ch,v%128,v//128))
+      end
+      local function advance(tick,incoming)
+        while gates[gateIndex+1] and gates[gateIndex+1].tick<=tick do
+          local old=gates[gateIndex]
+          gateIndex=gateIndex+1
+          local g=gates[gateIndex]
+          if g.shift~=old.shift and (g.tick<tick or not incoming) then bendAt(g.time,lastCents,g.shift) end
+        end
+      end
       M.expression(p,function(t,k,v)
-        local bend=k=='bend'
-        assert(R.MIDI_InsertCC(take,false,false,ppq(t),bend and 0xE0 or 0xB0,p.ch,bend and v%128 or k,bend and v//128 or v))
+        assert(R.MIDI_InsertCC(take,false,false,ppq(t),0xB0,p.ch,k,v))
+      end,function(t,cents)
+        advance(math.floor(ppq(t)+.5),true)
+        lastCents=cents
+        bendAt(t,cents,gates[gateIndex].shift)
       end)
+      if bendMode~='Off' then advance(endTick,false) end
       restore[p.ch]={}
       for cc in pairs(p.edit.curves) do restore[p.ch][cc]=({[1]=0,[11]=127,[7]=100})[cc] end
       if p.edit.command then note(p.s,math.min(p.e,p.s+.025),p.ch,p.edit.command,64) end
-      local start=p.s
       local velocity=M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,anchors.velocity)
-      for _,offset in ipairs(splits(p.n,p.edit,p.e-p.s)) do
-        local cut=p.s+offset
-        local tick=math.floor(ppq(cut)+.5)
-        if tick>math.floor(ppq(start)+.5) and tick<math.floor(ppq(p.e)+.5) then
-          note(start,cut,p.ch,p.pitch,velocity); start=cut
+      for i,g in ipairs(gates) do
+        local stop=gates[i+1] and gates[i+1].time or p.finish
+        for _,pitch in ipairs(g.keys) do
+          assert(pitch~=p.key and pitch~=p.edit.command,'Played pitch collides with a command note or keyswitch.')
+          note(g.time,stop,p.ch,pitch,velocity)
         end
       end
-      note(start,p.finish,p.ch,p.pitch,velocity)
     end
     R.MIDI_Sort(take)
     P.sampledBends(R,take)
@@ -259,10 +378,14 @@ local function open()
     local t0,t1=notes[first].start_sec,notes[last].end_sec
     local function X(t) return left+(right-left)*(t-t0)/(t1-t0) end
     local low,high=127,0
-    local used={}
+    local used,visible={},{}
     for i=first,last do
-      local p=outputPitch(notes[i],edits[i])
-      low,high=math.min(low,p),math.max(high,p); used[p]=true
+      visible[i]=segments(notes[i],edits[i])
+      for _,part in ipairs(visible[i]) do
+        for _,p in ipairs(part.keys) do
+          low,high=math.min(low,p),math.max(high,p); used[p]=true
+        end
+      end
     end
     low=math.max(0,low-1); high=math.min(127,high+1)
     local rows={}
@@ -284,12 +407,18 @@ local function open()
       box(X(t),y,1,h,control); text(X(t)+2,y+h+2,string.format('%.2fs',t),soft,12)
     end
     for i=first,last do
-      local n=notes[i]; local p=outputPitch(n,edits[i])
-      local x,yy=X(n.start_sec),ypos[p]
-      local width=math.max(1,X(n.end_sec)-x)
-      box(x,yy+1,math.max(1,width-1),math.max(1,rh-2),i==index and mint or {.31,.52,.57})
-      if width>35 and rh>=15 then text(x+4,yy+(rh-14)/2,pitchName(p),i==index and bg or ink,13) end
-      target(x,yy,width,rh,function() index=i; if tab=='Instrument' then tab='Note' end end)
+      local n=notes[i]
+      for j,part in ipairs(visible[i]) do
+        local x=X(n.start_sec+part.offset)
+        local nextPart=visible[i][j+1]
+        local width=math.max(1,X(nextPart and n.start_sec+nextPart.offset or n.end_sec)-x)
+        for _,p in ipairs(part.keys) do
+          local yy=ypos[p]
+          box(x,yy+1,math.max(1,width-1),math.max(1,rh-2),i==index and mint or {.31,.52,.57})
+          if width>35 and rh>=15 then text(x+4,yy+(rh-14)/2,pitchName(p),i==index and bg or ink,13) end
+          target(x,yy,width,rh,function() index=i; if tab=='Instrument' then tab='Note' end end)
+        end
+      end
     end
   end
   local function draw()
@@ -363,8 +492,8 @@ local function open()
         local ok,err=pcall(slide.writePreview,f,splits(n,e,duration),duration)
         local closed,msg=f:close()
         if not ok or not closed then os.remove(filename); error(err or msg) end
-        R.atexit(function() os.remove(filename) end)
-        R.OpenMediaExplorer(filename,true)
+        local played,message=pcall(playPreview,filename)
+        if not played then os.remove(filename..'.play'); os.remove(filename); error(message) end
       end)
       local offsets=boundaries(n,e)
       local positions={}
@@ -390,18 +519,18 @@ local function open()
     elseif tab=='Routing' then
       button(282,y+114,240,'Pitch-slide reattack...',function() tab='Slide' end)
       local pitch=n.midi_pitch
-      text(26,y+42,string.format('Note %d    Input %s (%d)    Output %s (%d)',index,pitchName(pitch),pitch,pitchName(outputPitch(n,e)),outputPitch(n,e)),ink)
+      text(26,y+42,string.format('Note %d    Input %s (%d)    Output keys %s',index,pitchName(pitch),pitch,table.concat(outputKeys(n,e),' ')),ink)
       button(26,y+70,148,drumMode and 'Drum kit: on' or 'Drum kit: off',function()
         drumMode=not drumMode; set('drumMode',drumMode and '1' or '0')
       end)
-      button(182,y+70,170,'Map input: '..(drumMap[pitch] or 'pass through'),function()
-        choosePitch('All occurrences of '..pitchName(pitch),drumMap[pitch],function(v)
-          drumMap[pitch]=v; set('drum/'..pitch,tostring(v or ''))
+      button(182,y+70,170,'Map input: '..(drumMap[pitch] and table.concat(drumMap[pitch],' ') or 'pass through'),function()
+        chooseKeys('All occurrences of '..pitchName(pitch),drumMap[pitch],function(v)
+          drumMap[pitch]=v; set('drum/'..pitch,table.concat(v or {},' '))
         end)
       end)
-      button(360,y+70,200,'Note override: '..(e.drum or 'use map'),function()
-        choosePitch('Drum pitch for selected note',e.drum,function(v)
-          e.drum=v; set(index..'/drum',tostring(v or ''))
+      button(360,y+70,200,'Note override: '..(e.drum and table.concat(e.drum,' ') or 'use map'),function()
+        chooseKeys('Drum keys for selected note',e.drum,function(v)
+          e.drum=v; set(index..'/drum',table.concat(v or {},' '))
         end)
       end)
       button(26,y+114,245,'Command at onset: '..(e.command or 'off'),function()

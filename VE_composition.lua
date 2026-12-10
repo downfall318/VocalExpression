@@ -262,7 +262,7 @@ local function frameCents(p,f)
   if P.valid(v) then return v end
 end
 -- Preserve the actual analysis frame timing and pitch when pitch is unedited.
-function M.originalBends(p,emit)
+function M.originalBends(p,emit,emitCents)
   local n,edit=p.n,p.edit
   local range=p.bendRange or n.bendRange
   if not range or math.abs((p.e-p.s)-(n.end_sec-n.start_sec))>0.000002
@@ -270,7 +270,7 @@ function M.originalBends(p,emit)
   if p.bendMode=='Off' then return true end
   local smooth=newBend()
   local function bend(t,cents)
-    emit(t,'bend',P.encode(cents,range,p.pitchStats))
+    if emitCents then emitCents(t,cents) else emit(t,'bend',P.encode(cents,range,p.pitchStats)) end
   end
   local last=smooth(p.s,frameCents(p,n.frames[1]))
   local lastTime=p.s
@@ -287,8 +287,8 @@ function M.originalBends(p,emit)
   end
   return true
 end
-function M.expression(p,emit)
-  local original=M.originalBends(p,emit)
+function M.expression(p,emit,emitCents)
+  local original=M.originalBends(p,emit,emitCents)
   local smooth=newBend()
   local n,edit=p.n,p.edit
   local range=p.bendRange or n.bendRange or 2
@@ -336,7 +336,9 @@ function M.expression(p,emit)
     end
     if not original and p.bendMode~='Off' then
       cents=smooth(p.s+elapsed,cents)
-      send('bend',P.encode(cents,range,p.pitchStats))
+      if emitCents then
+        if cents~=last.cents then emitCents(p.s+elapsed,cents); last.cents=cents end
+      else send('bend',P.encode(cents,range,p.pitchStats)) end
     end
   end
 end

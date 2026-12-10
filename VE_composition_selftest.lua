@@ -215,6 +215,57 @@ local function test()
   for i=before+3,before+4 do
     assert(events[i][5]==events[i+1][4] and events[i][7]==36)
   end
+  click(310,391) -- back to routing
+  input('36 42 36'); click(230,349)
+  click(530,450)
+  local kick,hat=events[#events-1],events[#events]
+  assert(kick[7]==36 and hat[7]==42 and kick[4]==hat[4] and kick[5]==hat[5])
+  assert(store[framePath..'|drum/64']=='36 42')
+  input('38 46'); click(420,349)
+  click(530,450)
+  assert(events[#events-1][7]==38 and events[#events][7]==46)
+
+  -- Reopen with a rising and falling vocal. MIDI key plus residual bend must
+  -- reconstruct the same contour even where the unsplit bend would saturate.
+  local rows={'project_sec,note_index,accepted_midi,centered_cents'}
+  for k=0,99 do
+    local semis=math.min(k/10,(99-k)/10,3)
+    rows[#rows+1]=table.concat({1+k/100,2,64+semis,100*semis},',')
+  end
+  write(framePath,table.concat(rows,'\n'))
+  store[framePath..'|drumMode']='0'
+  store[framePath..'|bendMode']='Raw'
+  store[framePath..'|2/slide']='First'
+  R.GetUserFileNameForRead=function() return true,framePath end
+  click(550,25)
+  local firstNote,firstCC=#events+1,#calls.MIDI_InsertCC+1
+  click(530,450)
+  local expectedKeys={65,66,67,68,67,66,65}
+  for i,pitch in ipairs(expectedKeys) do assert(events[firstNote+1+i][7]==pitch) end
+  local wheel
+  for i=firstCC,#calls.MIDI_InsertCC do
+    local ev=calls.MIDI_InsertCC[i]
+    if ev[5]==0xE0 and ev[4]>=1920 and ev[4]<=2880 then wheel=ev[7]+128*ev[8] end
+  end
+  assert(wheel==8192,'Vocal plateau should have a centered bend on its new key')
+
+  -- Two button presses start two one-shots and stop the previous handle.
+  click(500,117); click(550,282); click(350,393)
+  local started,stopped,unique=0,nil,0
+  R.GetResourcePath=function() return temp end
+  R.RecursiveCreateDirectory=function() end
+  R.genGuid=function() unique=unique+1; return tostring(unique) end
+  R.PCM_Source_CreateFromFile=function(source) return source end
+  R.Xen_StartSourcePreview=function(_,_,loop) assert(loop==false); started=started+1; return started end
+  R.Xen_StopSourcePreview=function(id) stopped=id end
+  local realOpen=io.open
+  io.open=function(path,mode)
+    if mode=='wb' and path:find('/preview-',1,true) then return io.tmpfile() end
+    return realOpen(path,mode)
+  end
+  click(430,321); click(430,321)
+  io.open=realOpen
+  assert(started==2 and stopped==1)
   local slide=dofile(dir..'VE_reattack.lua')
   local vocal={start_sec=0,end_sec=.4,frames={}}
   for i,pitch in ipairs({60,60.55,60.58,60.7,61.2,61.48,61.3}) do
