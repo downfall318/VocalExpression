@@ -61,6 +61,13 @@ local function load(p)
     edits[i].drum=drumKeys(get(i..'/drum'))
     edits[i].curves={}
     local e,n=edits[i],notes[i]
+    for _,f in ipairs(n.frames) do
+      local pitch=f.accepted_midi
+      if pitch and pitch>=0 and pitch<=127 and f.project_sec>=n.start_sec and f.project_sec<=n.end_sec then
+        n.pitchLow=math.min(n.pitchLow or pitch,pitch)
+        n.pitchHigh=math.max(n.pitchHigh or pitch,pitch)
+      end
+    end
     e.defaultFit=analysis.bestFit
     e.fitted={}
     e.slide=get(i..'/slide')
@@ -347,6 +354,7 @@ local function open()
   local mapArt='sustain'
   local pageSize=8
   local tab='Note'
+  local showPitch=true
   local cc,drag=11,nil
   local globalKey='velocity'
   local laneNames={[1]='CC1 Dynamics',[11]='CC11 Expression',[7]='CC7 Volume'}
@@ -379,8 +387,16 @@ local function open()
     local function X(t) return left+(right-left)*(t-t0)/(t1-t0) end
     local low,high=127,0
     local used,visible={},{}
+    local hasContour=false
     for i=first,last do
-      visible[i]=segments(notes[i],edits[i])
+      local n=notes[i]
+      if showPitch and n.pitchLow then
+        local transpose=edits[i].transpose
+        low=math.min(low,math.floor(n.pitchLow+transpose))
+        high=math.max(high,math.ceil(n.pitchHigh+transpose))
+        hasContour=true
+      end
+      visible[i]=segments(n,edits[i])
       for _,part in ipairs(visible[i]) do
         for _,p in ipairs(part.keys) do
           low,high=math.min(low,p),math.max(high,p); used[p]=true
@@ -390,7 +406,7 @@ local function open()
     low=math.max(0,low-1); high=math.min(127,high+1)
     local rows={}
     for p=high,low,-1 do
-      if high-low<=15 or used[p] then rows[#rows+1]=p end
+      if hasContour or high-low<=15 or used[p] then rows[#rows+1]=p end
     end
     local rh=h/#rows
     local ypos={}
@@ -399,7 +415,7 @@ local function open()
       local yy=y+(j-1)*rh
       ypos[p]=yy
       box(16,yy,left-17,rh-1,black[p%12] and control or {.72,.78,.78})
-      if rh>=12 or used[p] then text(21,yy+math.max(0,(rh-14)/2),pitchName(p),black[p%12] and ink or bg,math.max(9,math.min(14,rh-1))) end
+      if rh>=12 or (used[p] and rh>=9) then text(21,yy+math.max(0,(rh-14)/2),pitchName(p),black[p%12] and ink or bg,math.max(9,math.min(14,rh-1))) end
       box(left,yy,right-left,math.max(1,rh-1),black[p%12] and {.085,.112,.13} or surface)
     end
     for j=0,3 do
@@ -420,6 +436,28 @@ local function open()
         end
       end
     end
+    if hasContour then
+      gfx.set(1,.77,.21)
+      for i=first,last do
+        local n=notes[i]
+        local lastX,lastY,lastTime
+        for _,f in ipairs(n.frames) do
+          local pitch=f.accepted_midi
+          local t=f.project_sec
+          if pitch and pitch>=0 and pitch<=127 and t>=n.start_sec and t<=n.end_sec then
+            local x=X(t)
+            local displayed=math.max(0,math.min(127,pitch+edits[i].transpose))
+            local yy=y+(high-displayed+.5)*rh
+            if lastTime and t>lastTime and t-lastTime<=.100001 then
+              gfx.line(lastX,lastY,x,yy,1)
+            else
+              gfx.rect(x,yy,1,1,1)
+            end
+            lastX,lastY,lastTime=x,yy,t
+          else lastTime=nil end
+        end
+      end
+    end
   end
   local function draw()
     hit={}
@@ -431,6 +469,7 @@ local function open()
     text(16,12,'Expression Composer',ink,22)
     button(w-136,10,120,'Open report...',choose)
     text(16,48,'Melody',mint,18)
+    button(98,44,140,showPitch and 'Pitch line: on' or 'Pitch line: off',function() showPitch=not showPitch end)
     button(w-292,44,52,'Prev',function() index=math.max(1,index-1) end)
     button(w-234,44,52,'Next',function() index=math.min(#notes,index+1) end)
     button(w-176,44,160,pageSize..' notes per page',function() pageSize=menu({4,8,16},pageSize) or pageSize end)
