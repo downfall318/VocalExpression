@@ -128,6 +128,32 @@ function M.points(values)
   for i,v in ipairs(values) do p[i]={x=math.floor(10000*(i-1)/(#values-1)+.5),y=v} end
   return p
 end
+-- Split at the largest vertical error until each segment follows the recorded CC.
+function M.fitCurve(points,tolerance)
+  local last=#points
+  local keep={[1]=true,[last]=true}
+  local pending={{1,last}}
+  while #pending>0 do
+    local range=table.remove(pending)
+    local first,finish=range[1],range[2]
+    local a,b=points[first],points[finish]
+    local split,worst=nil,tolerance
+    for i=first+1,finish-1 do
+      local p=points[i]
+      local estimate=a.y+(b.y-a.y)*(p.x-a.x)/(b.x-a.x)
+      local err=math.abs(p.y-estimate)
+      if err>worst then split,worst=i,err end
+    end
+    if split then
+      keep[split]=true
+      pending[#pending+1]={first,split}
+      pending[#pending+1]={split,finish}
+    end
+  end
+  local result={}
+  for i,p in ipairs(points) do if keep[i] then result[#result+1]=p end end
+  return result
+end
 function M.encodeCurve(points)
   local fields={}
   for i,p in ipairs(points or {}) do fields[i]=p.x..':'..p.y end

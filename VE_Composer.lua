@@ -9,6 +9,7 @@ local initial=...
 local project=R.EnumProjects(-1,'')
 local path,notes,index,edits,tail
 local bendMode,profileSlot,responses,bendRange
+local drumMode,drumMap
 local spreads,anchors
 local slots={'Track mapping','Library A','Library B','Library C','Library D'}
 local section='VocalExpressionComposer'
@@ -27,6 +28,9 @@ local function load(p)
   local ok,result,analysis=pcall(M.load,p)
   if not ok then R.MB(tostring(result),'Could not load expression',0); return end
   path,notes,index,edits=p,result,1,{}
+  drumMode=get('drumMode')=='1'
+  drumMap={}
+  for pitch=0,127 do drumMap[pitch]=tonumber(get('drum/'..pitch)) end
   bendMode=get('bendMode')
   if bendMode~='Raw' and bendMode~='Off' and bendMode~='Centered' then bendMode=analysis.bendMode or 'Centered' end
   bendRange=tonumber(get('bendRange')) or analysis.bendRange or 2
@@ -43,6 +47,8 @@ local function load(p)
     local v,b,a,p,vel=get(i):match('^([%d%.]+),([%d%.]+),(%a+),([%-]?%d+),(%d+)$')
     notes[i].headCents,notes[i].tailCents=M.gesture(notes[i])
     edits[i]={vibrato=tonumber(v) or 1,bend=tonumber(b) or 1,art=a or 'auto',transpose=tonumber(p) or 0,velocity=tonumber(vel) or notes[i].baseline_velocity}
+    edits[i].command=tonumber(get(i..'/command'))
+    edits[i].drum=tonumber(get(i..'/drum'))
     edits[i].curves={}
     for _,cc in ipairs({1,11,7}) do
       local stored=get(i..'/cc'..cc)
@@ -100,6 +106,18 @@ local function articulation(n,edit)
   if edit.art=='auto' then return M.articulation(n) or 'sustain' end
   return edit.art
 end
+local function outputPitch(n,e)
+  if drumMode then return e.drum or drumMap[n.midi_pitch] or n.midi_pitch+e.transpose end
+  return n.midi_pitch+e.transpose
+end
+local function choosePitch(title,current,apply)
+  local ok,value=R.GetUserInputs(title,1,'MIDI pitch 0-127 (blank clears)',tostring(current or ''))
+  if not ok then return end
+  if value=='' then apply(nil); return end
+  local pitch=tonumber(value)
+  if pitch and pitch%1==0 and pitch>=0 and pitch<=127 then apply(pitch)
+  else R.MB('Enter a whole MIDI pitch from 0 to 127.',title,0) end
+end
 local function render()
   local dest=destination()
   local plan=M.plan(notes,edits,function(q) return R.TimeMap2_QNToTime(project,q) end,tail,function(n,edit)
@@ -112,7 +130,11 @@ local function render()
     p.bendMode=bendMode; p.bendRange=bendRange; p.pitchStats=pitchStats
     finish=math.max(finish,p.finish)
     local key=p.key
-    if key then assert(key~=p.n.midi_pitch+p.edit.transpose,'Keyswitch collides with a played pitch.') end
+    p.pitch=outputPitch(p.n,p.edit)
+    if p.edit.command then
+      assert(p.edit.command~=p.pitch and p.edit.command~=key,'Command note collides with the output pitch or keyswitch.')
+    end
+    if key then assert(key~=p.pitch,'Keyswitch collides with a played pitch.') end
   end
   local track
   R.Undo_BeginBlock2(project)
@@ -145,7 +167,8 @@ local function render()
       end)
       restore[p.ch]={}
       for cc in pairs(p.edit.curves) do restore[p.ch][cc]=({[1]=0,[11]=127,[7]=100})[cc] end
-      note(p.s,p.finish,p.ch,p.n.midi_pitch+p.edit.transpose,M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,anchors.velocity))
+      if p.edit.command then note(p.s,math.min(p.e,p.s+.025),p.ch,p.edit.command,64) end
+      note(p.s,p.finish,p.ch,p.pitch,M.response(responses.velocity,p.edit.velocity,1,spreads.velocity,anchors.velocity))
     end
     R.MIDI_Sort(take)
     P.sampledBends(R,take)
@@ -197,7 +220,7 @@ local function open()
     local low,high=127,0
     local used={}
     for i=first,last do
-      local p=notes[i].midi_pitch+edits[i].transpose
+      local p=outputPitch(notes[i],edits[i])
       low,high=math.min(low,p),math.max(high,p); used[p]=true
     end
     low=math.max(0,low-1); high=math.min(127,high+1)
@@ -220,12 +243,12 @@ local function open()
       box(X(t),y,1,h,control); text(X(t)+2,y+h+2,string.format('%.2fs',t),soft,12)
     end
     for i=first,last do
-      local n=notes[i]; local p=n.midi_pitch+edits[i].transpose
+      local n=notes[i]; local p=outputPitch(n,edits[i])
       local x,yy=X(n.start_sec),ypos[p]
       local width=math.max(1,X(n.end_sec)-x)
       box(x,yy+1,math.max(1,width-1),math.max(1,rh-2),i==index and mint or {.31,.52,.57})
       if width>35 and rh>=15 then text(x+4,yy+(rh-14)/2,pitchName(p),i==index and bg or ink,13) end
-      target(x,yy,width,rh,function() index=i; if tab~='Curves' and tab~='Global' then tab='Note' end end)
+      target(x,yy,width,rh,function() index=i; if tab=='Instrument' then tab='Note' end end)
     end
   end
   local function draw()
@@ -244,10 +267,11 @@ local function open()
     local rollHeight=math.min(270,h-330)
     roll(83,rollHeight,w)
     local y=83+rollHeight+24
-    button(16,y,124,'Note editor',function() tab='Note' end,tab=='Note')
-    button(146,y,175,'Instrument setup',function() tab='Instrument' end,tab=='Instrument')
-    button(327,y,108,'Curves',function() tab='Curves' end,tab=='Curves')
-    button(441,y,145,'Global curves',function() tab='Global' end,tab=='Global')
+    button(16,y,78,'Note',function() tab='Note' end,tab=='Note')
+    button(100,y,198,'Instrument setup',function() tab='Instrument' end,tab=='Instrument')
+    button(304,y,90,'Curves',function() tab='Curves' end,tab=='Curves')
+    button(400,y,105,'Global curves',function() tab='Global' end,tab=='Global')
+    button(511,y,87,'Routing',function() tab='Routing' end,tab=='Routing')
     box(16,y+36,w-32,126,surface)
     if tab=='Note' then
       text(26,y+42,string.format('%s    |    Note %d of %d    |    %.2f to %.2f s',pitchName(n.midi_pitch+e.transpose),index,#notes,n.start_sec,n.end_sec),ink,17)
@@ -276,6 +300,27 @@ local function open()
       button(26,y+126,205,'Articulation: '..(e.art=='auto' and ('Auto / '..(M.articulation(n) or 'sustain')) or e.art),function() e.art=menu(labels,e.art) or e.art; save() end)
       local function edge(v) return v and string.format('%+.0fc',v) or '--' end
       text(244,y+133,'Entry '..edge(n.headCents)..'    Ending '..edge(n.tailCents)..(n.vibrato_hz and string.format('    Vibrato %.1f Hz',n.vibrato_hz) or ''),soft)
+    elseif tab=='Routing' then
+      local pitch=n.midi_pitch
+      text(26,y+42,string.format('Note %d    Input %s (%d)    Output %s (%d)',index,pitchName(pitch),pitch,pitchName(outputPitch(n,e)),outputPitch(n,e)),ink)
+      button(26,y+70,148,drumMode and 'Drum kit: on' or 'Drum kit: off',function()
+        drumMode=not drumMode; set('drumMode',drumMode and '1' or '0')
+      end)
+      button(182,y+70,170,'Map input: '..(drumMap[pitch] or 'pass through'),function()
+        choosePitch('All occurrences of '..pitchName(pitch),drumMap[pitch],function(v)
+          drumMap[pitch]=v; set('drum/'..pitch,tostring(v or ''))
+        end)
+      end)
+      button(360,y+70,200,'Note override: '..(e.drum or 'use map'),function()
+        choosePitch('Drum pitch for selected note',e.drum,function(v)
+          e.drum=v; set(index..'/drum',tostring(v or ''))
+        end)
+      end)
+      button(26,y+114,245,'Command at onset: '..(e.command or 'off'),function()
+        choosePitch('Command pitch for selected note',e.command,function(v)
+          e.command=v; set(index..'/command',tostring(v or ''))
+        end)
+      end)
     elseif tab=='Curves' or tab=='Global' then
       local x,gy,gw,gh=58,y+84,w-91,62
       local global=tab=='Global'
@@ -328,8 +373,18 @@ local function open()
       button(194,y+44,128,'Shape...',function()
         local shapes=global and {Lift={minimum,56,88,110,127},Compress={32,48,64,80,96}} or
           {Accent={124,82,72,68,58},['Fade out']={116,96,66,36,4}}
-        local shape=menu(global and {'Lift','Compress'} or {'Swell','Accent','Fade out'})
-        if shape=='Swell' then
+        local shape=menu(global and {'Lift','Compress'} or {'Swell','Accent','Fade out','Best fit from recording'})
+        if shape=='Best fit from recording' then
+          local missing=false
+          local points=captureCurve(function(u,elapsed)
+            local v=sample(u,elapsed)
+            if v==nil then missing=true end
+            return v or 0
+          end)
+          if missing then R.MB('This lane has missing recorded values.','Best fit',0); return end
+          bank[key]=M.fitCurve(points,2)
+          persist()
+        elseif shape=='Swell' then
           local original=bank[key]
           bank[key]=captureCurve(function(u,elapsed)
             local value=original and M.curveValue(original,u) or sample(u,elapsed) or 100

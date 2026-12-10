@@ -195,6 +195,22 @@ local function test()
   click(358,282)
   click(355,321) -- restore the recorded lane
   assert(store[framePath..'|2/cc7']=='')
+  click(550,282) -- routing for second note
+  local function input(value) R.GetUserInputs=function() return true,value end end
+  click(60,349) -- enable drum kit
+  input('36'); click(230,349)
+  input('40'); click(420,349)
+  input('12'); click(90,393)
+  click(530,450)
+  local command,played=events[#events-1],events[#events]
+  assert(command[7]==12 and played[7]==40 and command[4]==played[4] and command[6]==played[6])
+  input(''); click(420,349)
+  click(530,450)
+  assert(events[#events][7]==36)
+  local points=M.points({5,20,35,80,35})
+  local fit=M.fitCurve(points,2)
+  assert(#fit==4)
+  for _,pt in ipairs(points) do assert(math.abs(M.curveValue(fit,pt.x/10000)-pt.y)<=2) end
 end
 local ok,err=xpcall(test,debug.traceback)
 os.remove(framePath); os.remove(notePath)
