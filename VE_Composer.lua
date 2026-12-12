@@ -604,9 +604,10 @@ local function open()
         local function capture(x,u,elapsed)
           points[#points+1]={x=x,y=math.floor(valueAt(u,elapsed)+.5)}
         end
-        if dst<=100 then
-          for k=0,math.ceil(dst/.01)-1 do
-            local elapsed=k*.01
+        local hop=n.hop or .01
+        if dst<=10000*hop then
+          for k=0,math.ceil(dst/hop)-1 do
+            local elapsed=k*hop
             local u=elapsed/dst
             local x=math.floor(10000*u+.5)
             if x<10000 then capture(x,u,elapsed) end

@@ -1,5 +1,6 @@
 -- One render-time filter per note. Keep continuous tracked gestures intact.
-return function()
+return function(hop)
+  local blend=1-.65^((hop or .01)/.01)
   local lastTime,lastValue,previousOutput
   local firstTime,recoveryEnd
   return function(time,value)
@@ -12,8 +13,8 @@ return function()
     end
     if time-(lastTime or firstTime)>=.040 then recoveryEnd=time+.04 end
     if recoveryEnd and time<recoveryEnd then
-      -- Crossfade back over successive 10 ms samples after a dropout.
-      value=previousOutput+.35*(value-previousOutput)
+      -- Crossfade back at the same rate at either interval after a dropout.
+      value=previousOutput+blend*(value-previousOutput)
     end
     local output=value
     lastTime,lastValue,previousOutput=time,output,output

@@ -84,11 +84,11 @@ local function run(config)
   acc=R.CreateTakeAudioAccessor(at); check(acc,'Could not create audio accessor.')
   local aa0,aa1=R.GetAudioAccessorStartTime(acc),R.GetAudioAccessorEndTime(acc)
   check(aa1-aa0>=a1-a0-0.01,'Audio accessor does not cover the selected recording.')
-  local sr,hop,win=24000,0.01,1440
+  local sr,hop,win=24000,(config.hop_ms or 10)/1000,1440
   local src=R.GetMediaItemTake_Source(at); local channels=R.GetMediaSourceNumChannels(src)
   check(channels==1 or channels==2,'Use a mono or stereo vocal recording.')
   local buf=R.new_array(win*channels); local frames={}; local total=math.ceil((a1-a0)/hop); local index=0
-  local measure=acoustic.analyzer(sr)
+  local measure=acoustic.analyzer(sr,hop)
   local function read_frame(t)
     local start=t-win/(2*sr); local first=math.max(0,math.ceil((a0-start)*sr-1e-7)); local last=math.min(win,math.floor((a1-start)*sr+1e-7))
     local x={}; for j=1,win do x[j]=0 end
@@ -219,7 +219,7 @@ local function run(config)
         local fit=composition.recordedFit(n.frames,n.s,n.e,function(f) return f.t end,function(f) return f.controls[k] end)
         if fit then insertFit(n,k,fit) else send(n.s,0xB0,n.ch,k,val) end
       end
-      local smooth=newBend()
+      local smooth=newBend(hop)
       local function safe_cents(f)
         if not f or not P.valid(f.pitch) then return nil end
         local v=mode=='raw' and P.cents(f.pitch,n.pitch) or (mode=='centered' and f.centered_cents)

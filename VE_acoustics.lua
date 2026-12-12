@@ -3,9 +3,11 @@ local A = {}
 local function unit(x) return math.max(0, math.min(1, x)) end
 
 -- 1024-sample periodic Hann, radix-2 FFT. Workspace belongs to one recording.
-function A.analyzer(sr)
+function A.analyzer(sr,hop)
   local n = 1024
-  local rev, window, cosine, sine, re, im, previous = {}, {}, {}, {}, {}, {}, {}
+  local rev, window, cosine, sine, re, im = {}, {}, {}, {}, {}, {}
+  -- Compare spectra 10 ms apart at either analysis interval.
+  local history,slot,lag={},1,math.max(1,math.floor(.01/(hop or .01)+.5))
   for i = 0, n-1 do
     local j = i
     local r = 0
@@ -16,6 +18,9 @@ function A.analyzer(sr)
     sine[i] = -math.sin(2*math.pi*i/n)
   end
   return function(x, f)
+    local previous=history[slot] or {}
+    history[slot]=previous
+    slot=slot%lag+1
     local offset = (#x-n)//2
     for i = 0, n-1 do
       re[rev[i]] = (x[offset+i+1] or 0)*window[i]
@@ -66,20 +71,22 @@ end
 
 -- Timestamped flags are produced before associating events with corrected notes.
 function A.events(frames, gate, sensitivity, hop)
-  local active, previous, last = false,nil,-math.huge
+  local active, last = false,-math.huge
   local slowLevel, slowHigh, slowConsonant
   local blend=1-math.exp(-hop/.05)
+  local lag=math.max(1,math.floor(.01/hop+.5))
   local consonantLatched=false
   local lastOffset
   local threshold=1.35-.7*sensitivity
-  for _,f in ipairs(frames) do
+  for i,f in ipairs(frames) do
     local power=f.low_power+f.mid_power+f.high_power
     local db=10*math.log(math.max(1e-12,power),10)
     local bright=f.high_power/math.max(1e-12,power)
     local audible=db>=gate
     f.onset,f.offset,f.reAttack=false,false,false
     local highDb=10*math.log(math.max(1e-12,f.high_power),10)
-    local rise=previous and db-previous or 0
+    local prior=frames[i-lag]
+    local rise=prior and db-10*math.log(math.max(1e-12,prior.low_power+prior.mid_power+prior.high_power),10) or 0
     f.consonant=audible and unit(bright*2)*unit((f.centroid or 0)/3500)*unit((25-(f.hnr or 0))/20) or 0
     local novelty=f.flux/math.max(.00001,math.sqrt(power))
     slowLevel=slowLevel or db
@@ -113,7 +120,6 @@ function A.events(frames, gate, sensitivity, hop)
     slowLevel=slowLevel+blend*(db-slowLevel)
     slowHigh=slowHigh+blend*(highDb-slowHigh)
     slowConsonant=slowConsonant+blend*(f.consonant-slowConsonant)
-    previous=db
   end
 end
 
