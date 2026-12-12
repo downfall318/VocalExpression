@@ -13,7 +13,7 @@ function M.percentile(a,p)
 end
 function M.midi(hz) return 69+12*math.log(hz/440,2) end
 -- Fixed-comparison-length YIN, parabolic refinement. Confidence = 1-CMND, not a probability.
-function M.yin(x,sr,minhz,maxhz)
+function M.yin(x,sr,minhz,maxhz,confidence)
   local lo=math.max(2,math.floor(sr/maxhz)); local hi=math.ceil(sr/minhz)
   local n=#x-hi-1; if n<hi then return nil,0 end
   local d={[0]=1}; local running=0
@@ -31,16 +31,16 @@ function M.yin(x,sr,minhz,maxhz)
       if d[tau]<=d[tau-1] and d[tau]<=d[tau+1] and (not best or d[tau]<d[best]) then best=tau end
     end
   end
-  local candidates=T.candidates(d,sr,lo,hi)
+  local candidates=T.candidates(d,sr,lo,hi,confidence)
   if not best then return nil,0,candidates end
   local q=clamp(1-d[best],0,1)
-  if q<0.78 then return nil,q,candidates end
+  if q<(confidence or 78)/100 then return nil,q,candidates end
   local a,b,c=d[best-1],d[best],d[best+1]; local denom=a-2*b+c
   local delta=math.abs(denom)>1e-12 and clamp(0.5*(a-c)/denom,-0.5,0.5) or 0
   return sr/(best+delta),q,candidates
 end
 -- 24 kHz waveform; centered 20 ms amplitude, 60 ms pitch window decimated to 12 kHz.
-function M.frame(x,sr,minhz,maxhz)
+function M.frame(x,sr,minhz,maxhz,confidence)
   local mid=(#x+1)/2; local half=math.floor(sr*0.010)
   local lo=math.max(1,math.ceil(mid-half)); local hi=math.min(#x,math.floor(mid+half))
   local sum,peak,zcr=0,0,0
@@ -54,25 +54,28 @@ function M.frame(x,sr,minhz,maxhz)
       y[#y+1]=v; mean=mean+v
     end
     mean=mean/#y; for i=1,#y do y[i]=y[i]-mean end
-    hz,q,candidates=M.yin(y,sr/2,minhz,maxhz)
+    hz,q,candidates=M.yin(y,sr/2,minhz,maxhz,confidence)
   end
   return {rms=rms,db=db,peak=peak,zcr=zcr/math.max(1,hi-lo),hz=hz,confidence=q,candidates=candidates,rawmidi=hz and M.midi(hz) or nil}
 end
 -- Relative level, silence gate and isolated outlier detection; raw estimates are never overwritten.
-function M.prepare(frames,notes)
+function M.prepare(frames,notes,cfg)
+  cfg=cfg or {}
+  local threshold=(cfg.confidence or 78)/100
   local levels={}
-  for _,f in ipairs(frames) do if f.hz and f.confidence>=0.78 then levels[#levels+1]=f.db end end
+  for _,f in ipairs(frames) do if f.hz and f.confidence>=threshold then levels[#levels+1]=f.db end end
   local ref=M.percentile(levels,0.95) or -30
   local gate=math.max(-75,ref-42)
+  local pitchGate=math.max(-75,ref+(cfg.noise or -42))
   for i,f in ipairs(frames) do
-    f.voiced=f.hz~=nil and f.confidence>=0.78 and f.db>=gate
+    f.voiced=f.hz~=nil and f.confidence>=threshold and f.db>=gate
     f.pitch=f.voiced and f.rawmidi or nil
     local a,b=frames[i-1],frames[i+1]
     if f.pitch and a and b and a.rawmidi and b.rawmidi and a.db>=gate and b.db>=gate and math.abs(a.rawmidi-b.rawmidi)<0.6 and math.abs(f.pitch-(a.rawmidi+b.rawmidi)/2)>1.5 then
       f.pitch=nil; f.voiced=false; f.outlier=true
     end
   end
-  if notes then T.track(frames,notes,gate) end
+  if notes then T.track(frames,notes,pitchGate,cfg) end
   return ref,gate
 end
 -- Sinusoidal fit on longest uninterrupted steady voiced segment after linear detrending.

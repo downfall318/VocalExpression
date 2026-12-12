@@ -1,6 +1,6 @@
 -- @description Vocal Expression: Expression inspector (v0.4)
 -- @version 0.4
--- Stock REAPER gfx. Read-only; works with v0.1-v0.4 native reports.
+-- Stock REAPER gfx. Reports remain read-only; works with v0.1-v0.4 native reports.
 local R=reaper
 local function split(s)
   local a={}; for v in (s..','):gmatch('(.-),') do a[#a+1]=v end; return a
@@ -16,11 +16,19 @@ local function loadcsv(path)
 end
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local F,N,path,lo,hi,start,span,pmin,pmax,selected
+local key,anchor,selecting,project
 local function load(p)
   local f=loadcsv(p); assert(#f>1 and f[1].project_sec and f[1].dbfs,'Choose a native VE *_frames.csv report.')
   local n=loadcsv(p:gsub('_frames%.csv$','_notes.csv')); assert(#n>0 and n[1].midi_pitch,'Matching note report missing or invalid.')
   local min,max=127,0
   for _,a in ipairs(n) do min=math.min(min,a.midi_pitch); max=math.max(max,a.midi_pitch) end
+  anchor,selecting,key=nil,false,nil
+  project=R.EnumProjects(-1,'')
+  local meta=io.open(p:gsub('_frames%.csv$','_metadata.txt'),'r')
+  if meta then
+    key=meta:read('*a'):match('Raw pitch key: (%b{}_[%d%.%-]+_[%d%.]+)')
+    meta:close()
+  end
   F,N,path=f,n,p; lo,hi=f[1].project_sec,f[#f].project_sec; start=lo; span=math.max(.01,hi-lo); pmin,pmax=min-3,max+3; selected=nil
 end
 local function choose()
@@ -48,6 +56,36 @@ local function button(x,y,w,label,fn)
 end
 local acousticView=false
 local showraw=true; local autofit=false
+local function saveRegion(clear)
+  local function warn(msg) R.MB(msg,'Pitch acceptance',0) end
+  if not key then return warn('Reanalyze with the pitch acceptance version and open its new report first.') end
+  if project~=R.EnumProjects(-1,'') then return warn('Return to the project where you opened the report.') end
+  local found=false
+  for i=0,R.CountMediaItems(project)-1 do
+    local item=R.GetMediaItem(project,i)
+    local take=R.GetActiveTake(item)
+    if take then
+      local _,id=R.GetSetMediaItemTakeInfo_String(take,'GUID','',false)
+      if id==key:match('^%b{}') then found=true; break end
+    end
+  end
+  if not found then return warn('The original vocal take must be active in this project.') end
+  local value=''
+  if clear then
+    if R.MB('Clear all raw pitch regions for this take and offset?','Pitch acceptance',4)~=6 then return end
+  else
+    if not anchor then return warn('Click or drag over the frames to accept first.') end
+    local a,b=math.min(anchor,selected),math.max(anchor,selected)
+    local count=0
+    for i=a,b do if F[i].raw_midi then count=count+1 end end
+    if count==0 then return warn('No raw pitch in this selection. Lower minimum confidence and analyze again.') end
+    local _,old=R.GetProjExtState(project,'VE_RawPitch',key)
+    value=old..string.format('%.9f,%.9f;',F[a].relative_sec,F[b].relative_sec)
+  end
+  R.SetProjExtState(project,'VE_RawPitch',key,value)
+  R.MarkProjectDirty(project)
+  warn((clear and 'Regions cleared.' or 'Raw pitch region saved.')..' Run Analyze and Render again on the original pair. This report remains unchanged.')
+end
 local function draw()
   local W,H=gfx.w,gfx.h; rect(0,0,W,H,{.075,.09,.115}); gfx.setfont(1,'Arial',14)
   buttons={}; if W<710 or H<530 then text(12,12,'Resize the inspector to at least 710 x 530.'); return end
@@ -58,7 +96,9 @@ local function draw()
     button(460,8,150,acousticView and 'Show expression' or 'Show acoustics',function() acousticView=not acousticView end)
   else acousticView=false end
   button(615,8,82,'Compose',function() composerRequested=true end)
-  text(12,40,'Wheel: zoom   Right drag: pan   Click: inspect frame   Esc: close',colors.muted)
+  text(12,40,'Wheel: zoom    Right drag: pan    Left drag: select pitch',colors.muted)
+  button(W-285,36,131,'Accept raw',function() saveRegion(false) end)
+  button(W-148,36,130,'Clear all regions',function() saveRegion(true) end)
   local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
   for i,w in ipairs(weights) do local h=available*w; panels[i]={y=y,h=h-4}; y=y+h end
   local function X(t) return x0+(t-start)/span*(x1-x0) end
@@ -109,6 +149,11 @@ local function draw()
   p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); trace(p,'render_cc7',0,127,colors.raw); if not F[a].render_cc1 and not F[a].render_cc11 and not F[a].render_cc7 then trace(p,'render_selected_cc',0,127,colors.white) end
   p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
   end
+  if anchor then
+    local function px(i) return clamp(X(F[i].project_sec),x0,x1) end
+    local l,r=px(math.min(anchor,selected)),px(math.max(anchor,selected))
+    rect(l,top,math.max(2,r-l),bottom-top,colors.raw,.18)
+  end
   local f=F[selected or (gfx.mouse_x>=x0 and gfx.mouse_x<=x1 and nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) or a)]
   if f then local x=X(f.project_sec); if x>=x0 and x<=x1 then line(x,top,x,bottom,colors.white,.65) end
     if acousticView then
@@ -127,7 +172,14 @@ local function draw()
   local left=(gfx.mouse_cap&1)==1; local right=(gfx.mouse_cap&2)==2
   if left and not mouseprev then
     local clicked=false; for _,b in ipairs(buttons) do if gfx.mouse_x>=b.x and gfx.mouse_x<=b.x+b.w and gfx.mouse_y>=b.y and gfx.mouse_y<=b.y+b.h then b.fn(); clicked=true; break end end
-    if not clicked and gfx.mouse_y>=top and gfx.mouse_y<=bottom and gfx.mouse_x>=x0 and gfx.mouse_x<=x1 then selected=nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span) end
+    if not clicked and gfx.mouse_y>=top and gfx.mouse_y<=bottom and gfx.mouse_x>=x0 and gfx.mouse_x<=x1 then
+      selected=nearest(start+(gfx.mouse_x-x0)/(x1-x0)*span)
+      anchor=selected; selecting=true
+    end
+  end
+  if selecting then
+    selected=nearest(start+clamp((gfx.mouse_x-x0)/(x1-x0),0,1)*span)
+    if not left then selecting=false end
   end
   mouseprev=left
   if right then if drag then start=clamp(drag.start-(gfx.mouse_x-drag.x)/(x1-x0)*span,lo,hi-span) else drag={x=gfx.mouse_x,start=start} end else drag=nil end

@@ -81,6 +81,13 @@ local function run(config)
   check(release~='ring' or (cc==0 and mode=='off' and not multi),'Ring requires CC off and pitch bend off.')
   local _,midi_snapshot=R.MIDI_GetAllEvts(mt,'')
   local project=R.EnumProjects(-1,'')
+  local _,guid=R.GetSetMediaItemTakeInfo_String(at,'GUID','',false)
+  local key=guid..string.format('_%.9f_%.9f',R.GetMediaItemTakeInfo_Value(at,'D_STARTOFFS'),R.GetMediaItemTakeInfo_Value(at,'D_PLAYRATE'))
+  local _,ranges=R.GetProjExtState(project,'VE_RawPitch',key)
+  local regions={}
+  for a,b in ranges:gmatch('([%d.]+),([%d.]+)') do
+    regions[#regions+1]={tonumber(a),tonumber(b)}
+  end
   acc=R.CreateTakeAudioAccessor(at); check(acc,'Could not create audio accessor.')
   local aa0,aa1=R.GetAudioAccessorStartTime(acc),R.GetAudioAccessorEndTime(acc)
   check(aa1-aa0>=a1-a0-0.01,'Audio accessor does not cover the selected recording.')
@@ -98,7 +105,11 @@ local function run(config)
       check(ret>=0,'Audio read failed.')
       if ret==1 then for j=0,count-1 do local sum=0; for c=1,channels do sum=sum+buf[j*channels+c] end; x[first+j+1]=sum/channels end end
     end
-    local f=D.frame(x,sr,60,1100); f.t=t; measure(x,f); return f
+    local f=D.frame(x,sr,60,1100,config.confidence)
+    for _,r in ipairs(regions) do
+      if t-a0>=r[1]-.000001 and t-a0<=r[2]+.000001 then f.force_raw=true; break end
+    end
+    f.t=t; measure(x,f); return f
   end
   local function tempo_signature()
     local parts={R.TimeMap2_timeToQN(project,a0),R.TimeMap2_timeToQN(project,a1)}
@@ -126,7 +137,7 @@ local function run(config)
   local state=R.GetProjectStateChangeCount(project)
   local function finish()
     unchanged()
-    local ref,gate=D.prepare(frames,notes)
+    local ref,gate=D.prepare(frames,notes,config)
     local voiced=0; for _,f in ipairs(frames) do if f.voiced then voiced=voiced+1 end end
     check(voiced>0,'No reliable voiced pitch found. Check the original vocal, solo/mute state and signal level.')
     D.analyze_notes(notes,frames,hop,gate)
@@ -162,6 +173,8 @@ local function run(config)
       for i,n in ipairs(notes) do local v=n.vibrato or {}; row(f,pack(i,n.s,n.e,R.TimeMap2_timeToQN(project,n.s),R.TimeMap2_timeToQN(project,n.e),n.pitch,n.vel,n.center,n.center and 100*(n.center-n.pitch),n.voiced_fraction,n.first_voiced,n.last_voiced,n.level,n.attack_peak,n.attack_ms,v.rate,v.depth,v.score,v.span,n.gap,n.boundary_voicing,n.transition,n.active_fraction,n.macro_mean,n.micro_span,n.attack_slope,n.transient_peak,n.decay_drop,n.decay_span,n.decay_rate,n.release_candidate,n.render_end,n.acoustic_onset,n.acoustic_offset,n.consonant_score,n.legato_score,n.staccato_score,n.marcato_score,n.portamento_score,n.rearticulation_score,v.cos_coeff,v.sin_coeff,v.origin,v.first,v.last,n.ch,cc)) end
     end)
     write(stem..'_metadata.txt',function(f)
+      f:write('Raw pitch key: ',key,'\nRaw pitch regions: ',ranges,'\nPitch settings (confidence, gate, guidance, continuity, force): ',
+        table.concat({config.confidence,config.noise,config.guidance,config.continuity,config.force_raw},','),'\n')
       f:write('Controller curves: best fit\n')
       f:write('Peak absolute bend (cents): ',pitchStats.peak or 0,'\nOut-of-range pitch frames: ',pitchStats.clipped or 0,'\n')
       f:write('FFT: 1024 Hann; power bands <500, 500-3000, >=3000 Hz; HNR: period correlation\nArticulation sensitivity: ',config.sensitivity or .5,'\n')

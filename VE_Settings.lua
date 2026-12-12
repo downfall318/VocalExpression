@@ -3,7 +3,7 @@ local M={}
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function enum(x,allowed,default) for _,v in ipairs(allowed) do if x==v then return x end end; return default end
 local function num(x,a,b,d,step) x=tonumber(x); if not x or x~=x then return d end; return clamp(math.floor(x/step+.5)*step,a,b) end
-function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5,hop_ms=10} end
+function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5,hop_ms=10,confidence=78,noise=-42,guidance=100,continuity=100,force_raw=0} end
 function M.normalize(s)
   local d=M.defaults(); s=s or {}
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
@@ -14,6 +14,11 @@ function M.normalize(s)
   d.custom=num(s.custom,1,119,d.custom,1); d.manual_vb=num(s.manual_vb,0,1,d.manual_vb,.01)
   d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01)
   d.hop_ms=enum(tonumber(s.hop_ms),{1,10},10)
+  d.confidence=num(s.confidence,40,99,78,1)
+  d.noise=num(s.noise,-75,-6,-42,1)
+  d.guidance=num(s.guidance,0,200,100,1)
+  d.continuity=num(s.continuity,0,200,100,1)
+  d.force_raw=num(s.force_raw,0,1,0,1)
   return d
 end
 function M.effective(s,profiles)
@@ -22,7 +27,7 @@ function M.effective(s,profiles)
   if (d.env=='dual' or d.env=='triple') and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
   return d
 end
-local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity','hop_ms'}
+local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity','hop_ms','confidence','noise','guidance','continuity','force_raw'}
 function M.encode(s) local a={}; for _,k in ipairs(keys) do a[#a+1]=tostring(s[k]) end; return table.concat(a,',') end
 function M.decode(str) local s={}; local i=0; for v in (str..','):gmatch('(.-),') do i=i+1; if keys[i] then s[keys[i]]=v end end; return M.normalize(s) end
 function M.open(R,g,profiles,summary,on_accept)
@@ -52,12 +57,36 @@ function M.open(R,g,profiles,summary,on_accept)
   local function close(accept)
     if done then return end; done=true; g.quit(); if accept then R.SetExtState('VocalExpression','settings_v031',M.encode(s),true); on_accept(M.effective(s,profiles)) end
   end
+  local advanced=false
   local function draw()
     hits={}; scale=math.min(g.w/W,g.h/H); ox=(g.w-W*scale)/2; oy=(g.h-H*scale)/2
     color(palette.bg); g.rect(0,0,g.w,g.h,1)
     text(22,13,'Vocal Expression  /  Render settings',palette.text,22); text(23,43,summary,palette.muted,13)
     text(411,16,'Expression interval'); radio(551,14,85,'10 ms',s.hop_ms==10,true,function() s.hop_ms=10 end)
     radio(640,14,155,'1 ms (slower)',s.hop_ms==1,true,function() s.hop_ms=1 end)
+    if advanced then
+      panel(68,440,'Pitch acceptance')
+      local function control(y,label,key,a,b,unit)
+        text(34,y,label)
+        slider(235,y-2,420,s[key],a,b,1,true,function(v) s[key]=v end)
+        text(680,y,s[key]..unit)
+      end
+      control(120,'Minimum confidence','confidence',40,99,'%')
+      control(170,'Relative noise gate','noise',-75,-6,' dB')
+      control(220,'MIDI guidance','guidance',0,200,'%')
+      control(270,'Pitch continuity','continuity',0,200,'%')
+      radio(34,320,280,'Force raw pitch acceptance',s.force_raw==1,true,function() s.force_raw=1-s.force_raw end)
+      hint(365,'Force uses every available raw estimate above minimum confidence, bypassing the gate and guidance.')
+      hint(390,'Lower confidence admits noisier pitches. A more negative gate includes quieter frames.')
+      hint(415,'Set guidance or continuity to zero to remove that penalty. Inspector regions apply on reanalysis.')
+      button(34,455,180,30,'Reset pitch defaults',function()
+        local defaults=M.defaults()
+        for _,k in ipairs({'confidence','noise','guidance','continuity','force_raw'}) do s[k]=defaults[k] end
+      end)
+      button(610,535,175,32,'Back to settings',function() advanced=false end,true)
+      return
+    end
+    button(160,651,205,30,s.force_raw==1 and 'Pitch acceptance: RAW' or 'Pitch acceptance...',function() advanced=true end)
     panel(68,68,'1  Instrument profile')
     for i,p in ipairs({'generic','strings','percussion'}) do local label=({'Generic','Strings / sustained','Percussion / plucked'})[i]; radio(34+(i-1)*251,102,238,label,s.name==p,true,function() s.name=p end) end
     local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual' or e.env=='triple'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=7 and s.cc~=11
