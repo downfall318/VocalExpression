@@ -37,3 +37,11 @@ Set the same range in Vocal Expression and the instrument. The range is the numb
 Composer can change the range when rendering cached analysis. Accepted bends beyond the selected range saturate at the endpoint. The analyzer reports out-of-range frames and Composer warns about clipping.
 
 If you want a slide to follow the singer’s pitch across a MIDI note change, Raw vocal pitch is the mode to use. The Pitch bend range slider sets how many semitones a full pitch-wheel movement represents in either direction. Match it to the bend range in your instrument patch.
+
+## Recovering rejected pitches
+
+Open **Analyze and Render → Pitch acceptance**. Start with the defaults (78% confidence, −42 dB relative gate, 100% MIDI guidance and continuity, force off). Lower confidence to try noisier estimates, move the gate toward −60 dB for quiet passages, or reduce guidance for slides far from the MIDI note. Lower continuity to allow abrupt changes. Force raw uses every available raw estimate throughout the take. It bypasses guided selection and the relative gate. The confidence cutoff, −75 dBFS analysis floor and pitch search range still apply.
+
+For local corrections, open a new frame report in **Expression Inspector**. Click one frame or left-drag a range, then choose **Accept raw**. This replaces guided pitch wherever raw pitch exists within that range, including frames already accepted. Repeat for more regions. **Clear all regions** removes the local overrides for that take, source offset and playback rate. Save the project to retain regions.
+
+Run **Analyze and Render** again on the original audio and MIDI pair after either action. Open the new report to see results or use Compose. Existing reports and rendered MIDI stay unchanged. Choose **Raw vocal pitch** for uncentered pitch bends. If the orange raw trace is missing, try lowering minimum confidence and reanalyzing first.
