@@ -34,10 +34,11 @@ function M.load(path)
     assert(n.end_qn>n.start_qn and n.end_sec>n.start_sec,'Invalid note duration')
     n.frames={}
   end
-  local settings={}
+  local settings={hop=.01}
   local meta=io.open((path:gsub('_frames%.csv$','_metadata.txt')),'r')
   if meta then
     for line in meta:lines() do
+      if tonumber(line:match('^Hop seconds:%s*(.+)'))==.001 then settings.hop=.001 end
       local cc=tonumber(line:match('^CC:%s*(%d+)'))
       if cc then settings.cc=cc end
       if line=='Controller curves: best fit' then settings.bestFit=true end
@@ -53,6 +54,7 @@ function M.load(path)
   for _,n in ipairs(notes) do
     n.selected_cc=n.selected_cc or settings.cc
     n.bendRange=settings.bendRange
+    n.hop=settings.hop
   end
   local frames=csv(path,{'project_sec'})
   for _,f in ipairs(frames) do
@@ -237,7 +239,7 @@ function M.spreadAnchor(notes,edits,key,response)
     if key=='velocity' then
       count(edit.velocity)
     elseif edit.curves[key] then
-      local samples=math.max(1,math.ceil((n.end_sec-n.start_sec)/.01))
+      local samples=math.max(1,math.ceil((n.end_sec-n.start_sec)/(n.hop or .01)))
       for j=0,samples-1 do count(M.curveValue(edit.curves[key],j/samples)) end
     else
       for _,frame in ipairs(n.frames) do count(M.controller(n,frame,key)) end
@@ -268,7 +270,7 @@ function M.originalBends(p,emit,emitCents)
   if not range or math.abs((p.e-p.s)-(n.end_sec-n.start_sec))>0.000002
     or (edit.bend or 1)~=1 or (edit.vibrato or 1)~=1 then return false end
   if p.bendMode=='Off' then return true end
-  local smooth=newBend()
+  local smooth=newBend(p.n.hop)
   local function bend(t,cents)
     if emitCents then emitCents(t,cents) else emit(t,'bend',P.encode(cents,range,p.pitchStats)) end
   end
@@ -289,7 +291,7 @@ function M.originalBends(p,emit,emitCents)
 end
 function M.expression(p,emit,emitCents)
   local original=M.originalBends(p,emit,emitCents)
-  local smooth=newBend()
+  local smooth=newBend(p.n.hop)
   local n,edit=p.n,p.edit
   local range=p.bendRange or n.bendRange or 2
   local src,dst=n.end_sec-n.start_sec,p.e-p.s
@@ -303,8 +305,9 @@ function M.expression(p,emit,emitCents)
     end
     entry=b
   end
-  for k=0,math.ceil(dst/.01)-1 do
-    local elapsed=k*.01
+  local hop=n.hop or .01
+  for k=0,math.ceil(dst/hop)-1 do
+    local elapsed=k*hop
     local t=n.start_sec+M.sourceTime(elapsed,src,dst)
     while n.frames[j+1] and (n.frames[j].project_sec+n.frames[j+1].project_sec)/2<=t do j=j+1 end
     local f=n.frames[j]

@@ -3,7 +3,7 @@ local M={}
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local function enum(x,allowed,default) for _,v in ipairs(allowed) do if x==v then return x end end; return default end
 local function num(x,a,b,d,step) x=tonumber(x); if not x or x~=x then return d end; return clamp(math.floor(x/step+.5)*step,a,b) end
-function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5} end
+function M.defaults() return {name='generic',cc=-1,mode='off',br=2,vb=-1,dr=36,env='legacy',release='natural',tail=250,custom=2,manual_vb=.5,sensitivity=.5,hop_ms=10} end
 function M.normalize(s)
   local d=M.defaults(); s=s or {}
   d.name=enum(s.name,{'generic','strings','percussion'},d.name)
@@ -13,6 +13,7 @@ function M.normalize(s)
   d.release=enum(s.release,{'natural','infer','ring'},d.release); d.tail=num(s.tail,0,10000,d.tail,1)
   d.custom=num(s.custom,1,119,d.custom,1); d.manual_vb=num(s.manual_vb,0,1,d.manual_vb,.01)
   d.sensitivity=num(s.sensitivity,0,1,d.sensitivity,.01)
+  d.hop_ms=enum(tonumber(s.hop_ms),{1,10},10)
   return d
 end
 function M.effective(s,profiles)
@@ -21,7 +22,7 @@ function M.effective(s,profiles)
   if (d.env=='dual' or d.env=='triple') and (d.release=='ring' or d.name=='percussion' or cc==0) then d.env='legacy' end
   return d
 end
-local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity'}
+local keys={'name','cc','mode','br','vb','dr','env','release','tail','custom','manual_vb','sensitivity','hop_ms'}
 function M.encode(s) local a={}; for _,k in ipairs(keys) do a[#a+1]=tostring(s[k]) end; return table.concat(a,',') end
 function M.decode(str) local s={}; local i=0; for v in (str..','):gmatch('(.-),') do i=i+1; if keys[i] then s[keys[i]]=v end end; return M.normalize(s) end
 function M.open(R,g,profiles,summary,on_accept)
@@ -55,6 +56,8 @@ function M.open(R,g,profiles,summary,on_accept)
     hits={}; scale=math.min(g.w/W,g.h/H); ox=(g.w-W*scale)/2; oy=(g.h-H*scale)/2
     color(palette.bg); g.rect(0,0,g.w,g.h,1)
     text(22,13,'Vocal Expression  /  Render settings',palette.text,22); text(23,43,summary,palette.muted,13)
+    text(411,16,'Expression interval'); radio(551,14,85,'10 ms',s.hop_ms==10,true,function() s.hop_ms=10 end)
+    radio(640,14,155,'1 ms (slower)',s.hop_ms==1,true,function() s.hop_ms=1 end)
     panel(68,68,'1  Instrument profile')
     for i,p in ipairs({'generic','strings','percussion'}) do local label=({'Generic','Strings / sustained','Percussion / plucked'})[i]; radio(34+(i-1)*251,102,238,label,s.name==p,true,function() s.name=p end) end
     local ring=s.release=='ring'; local e=M.effective(s,profiles); local cc=s.cc==-1 and profiles[s.name].cc or s.cc; local dual=e.env=='dual' or e.env=='triple'; local active=not ring and cc>0; local custom=s.cc>0 and s.cc~=1 and s.cc~=7 and s.cc~=11
