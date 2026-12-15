@@ -1,6 +1,6 @@
 -- @description Vocal Expression: Expression inspector (v0.4)
 -- @version 0.4
--- Stock REAPER gfx. Reports remain read-only; works with v0.1-v0.4 native reports.
+-- Stock REAPER gfx. Reports remain read-only; region edits have a live pitch preview.
 local R=reaper
 local function split(s)
   local a={}; for v in (s..','):gmatch('(.-),') do a[#a+1]=v end; return a
@@ -17,19 +17,80 @@ end
 local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local F,N,path,lo,hi,start,span,pmin,pmax,selected
 local key,anchor,selecting,project
+local reportRegions,reportForce,pending,status='',false,false,''
+local previewMin,previewMax
+local function parseRegions(value)
+  local ranges={}
+  for a,b in (value or ''):gmatch('([%d.]+),([%d.]+)') do
+    ranges[#ranges+1]={tonumber(a),tonumber(b)}
+  end
+  table.sort(ranges,function(a,b) return a[1]<b[1] end)
+  local merged={}
+  for _,r in ipairs(ranges) do
+    local last=merged[#merged]
+    if last and r[1]<=last[2]+.000002 then last[2]=math.max(last[2],r[2])
+    else merged[#merged+1]=r end
+  end
+  return merged
+end
+local function refreshPreview(value)
+  local saved,original=parseRegions(value),parseRegions(reportRegions)
+  local si,oi=1,1
+  local function contains(ranges,i,t)
+    while ranges[i] and ranges[i][2]<t-.000001 do i=i+1 end
+    return ranges[i]~=nil and ranges[i][1]<=t+.000001,i
+  end
+  local accepted,added,removed=0,0,0
+  pending=false
+  previewMin,previewMax=pmin,pmax
+  for _,f in ipairs(F) do
+    local active,was=false,false
+    if type(f.relative_sec)=='number' then
+      active,si=contains(saved,si,f.relative_sec)
+      was,oi=contains(original,oi,f.relative_sec)
+    end
+    local raw=type(f.raw_midi)=='number'
+    f.preview_forced=active and raw
+    f.preview_clear=was and not active and raw and not reportForce
+    f.preview_midi=f.accepted_midi
+    f.preview_confidence=f.guided_confidence
+    if f.preview_forced then
+      f.preview_midi=f.raw_midi
+      f.preview_confidence=f.pitch_confidence
+      previewMin=math.min(previewMin,f.preview_midi-1)
+      previewMax=math.max(previewMax,f.preview_midi+1)
+      accepted=accepted+1
+      if not was and not reportForce then added=added+1 end
+    end
+    if f.preview_clear then removed=removed+1 end
+  end
+  pending=added>0 or removed>0
+  status=string.format('Manual pitch frames: %d',accepted)
+  if added>0 then status=status..string.format(' | New: %d',added) end
+  if removed>0 then status=status..string.format(' | Clear pending: %d',removed) end
+  if pending then status=status..' | Reanalyze before Compose' end
+end
 local function load(p)
   local f=loadcsv(p); assert(#f>1 and f[1].project_sec and f[1].dbfs,'Choose a native VE *_frames.csv report.')
   local n=loadcsv(p:gsub('_frames%.csv$','_notes.csv')); assert(#n>0 and n[1].midi_pitch,'Matching note report missing or invalid.')
   local min,max=127,0
   for _,a in ipairs(n) do min=math.min(min,a.midi_pitch); max=math.max(max,a.midi_pitch) end
   anchor,selecting,key=nil,false,nil
+  reportRegions,reportForce='',false
   project=R.EnumProjects(-1,'')
   local meta=io.open(p:gsub('_frames%.csv$','_metadata.txt'),'r')
   if meta then
-    key=meta:read('*a'):match('Raw pitch key: (%b{}_[%d%.%-]+_[%d%.]+)')
+    local contents=meta:read('*a')
+    key=contents:match('Raw pitch key: (%b{}_[%d%.%-]+_[%d%.]+)')
+    reportRegions=contents:match('Raw pitch regions: ([^\r\n]*)') or ''
+    local force=contents:match('Pitch settings %([^\r\n]*%): [^,\r\n]+,[^,\r\n]+,[^,\r\n]+,[^,\r\n]+,([^\r\n]+)')
+    reportForce=tonumber(force)==1
     meta:close()
   end
   F,N,path=f,n,p; lo,hi=f[1].project_sec,f[#f].project_sec; start=lo; span=math.max(.01,hi-lo); pmin,pmax=min-3,max+3; selected=nil
+  local value=''
+  if key then local _,saved=R.GetProjExtState(project,'VE_RawPitch',key); value=saved or '' end
+  refreshPreview(value)
 end
 local function choose()
   local ok,p=R.GetUserFileNameForRead(path or R.GetResourcePath()..'/VocalExpressionReports/','Open VE frame report','.csv')
@@ -66,7 +127,8 @@ local function saveRegion(clear)
     local take=R.GetActiveTake(item)
     if take then
       local _,id=R.GetSetMediaItemTakeInfo_String(take,'GUID','',false)
-      if id==key:match('^%b{}') then found=true; break end
+      local takeKey=id..string.format('_%.9f_%.9f',R.GetMediaItemTakeInfo_Value(take,'D_STARTOFFS'),R.GetMediaItemTakeInfo_Value(take,'D_PLAYRATE'))
+      if takeKey==key then found=true; break end
     end
   end
   if not found then return warn('The original vocal take must be active in this project.') end
@@ -84,7 +146,10 @@ local function saveRegion(clear)
   end
   R.SetProjExtState(project,'VE_RawPitch',key,value)
   R.MarkProjectDirty(project)
-  warn((clear and 'Regions cleared.' or 'Raw pitch region saved.')..' Run Analyze and Render again on the original pair. This report remains unchanged.')
+  refreshPreview(value)
+  anchor,selecting=nil,false
+  -- draw() runs every defer cycle; no modal dialog or report reload is necessary.
+  acousticView=false
 end
 local function draw()
   local W,H=gfx.w,gfx.h; rect(0,0,W,H,{.075,.09,.115}); gfx.setfont(1,'Arial',14)
@@ -95,8 +160,11 @@ local function draw()
   if F[1].low_power then
     button(460,8,150,acousticView and 'Show expression' or 'Show acoustics',function() acousticView=not acousticView end)
   else acousticView=false end
-  button(615,8,82,'Compose',function() composerRequested=true end)
-  text(12,40,'Wheel: zoom    Right drag: pan    Left drag: select pitch',colors.muted)
+  button(615,8,82,'Compose',function()
+    if pending and R.MB('Pitch preview differs from this report. Reanalyze to apply it. Open Compose using the old report anyway?','Pitch acceptance',4)~=6 then return end
+    composerRequested=true
+  end)
+  text(12,40,'Wheel: zoom | Right drag: pan | Left drag: select',colors.muted)
   button(W-285,36,131,'Accept raw',function() saveRegion(false) end)
   button(W-148,36,130,'Clear all regions',function() saveRegion(true) end)
   local x0,x1=104,W-18; local top=65; local bottom=H-90; local available=bottom-top; local weights={.11,.29,.20,.13,.14,.13}; local panels={}; local y=top
@@ -140,14 +208,35 @@ local function draw()
   for i=a,b do local f=F[i]; local x=X(f.project_sec); if x>=x0 and x<=x1 then local v=(f.peak or 0)/peakmax*(p.h/2-3); line(x,mid-v,x,mid+v,colors.muted,.65) end end
   p=panels[2]; local mn,mx=pmin,pmax
   if autofit then local l,h=127,0; for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then l=math.min(l,n.midi_pitch); h=math.max(h,n.midi_pitch) end end; if h>=l then mn,mx=l-2,h+2 end end
+  -- Keep manually accepted notes visible even outside the MIDI-derived pitch bounds.
+  if autofit then
+    for i=a,b do
+      local f=F[i]
+      if f.preview_forced then mn=math.min(mn,f.preview_midi-1); mx=math.max(mx,f.preview_midi+1) end
+    end
+  else mn,mx=previewMin,previewMax end
   local names={'C','C#','D','D#','E','F','F#','G','G#','A','A#','B'}
   for k=math.ceil(mn),math.floor(mx) do if mx-mn<19 or k%12==0 then local yy=Y(p,k,mn,mx); line(x0,yy,x1,yy,colors.grid,.7); text(70,yy-7,names[k%12+1]..(math.floor(k/12)-1),colors.muted) end end
   for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then local l,r=clamp(X(n.start_sec),x0,x1),clamp(X(n.end_sec),x0,x1); local yy=Y(p,n.midi_pitch,mn,mx); if n.midi_pitch>=mn and n.midi_pitch<=mx then rect(l,yy-3,math.max(1,r-l),6,{.49,.57,.66},.8); if n.render_end_sec and math.abs(n.render_end_sec-n.end_sec)>.001 then local rr=clamp(X(n.render_end_sec),x0,x1); line(rr,yy-7,rr,yy+7,colors.micro); line(math.min(r,rr),yy+5,math.max(r,rr),yy+5,colors.micro) end end end end
-  if showraw then trace(p,'raw_midi',mn,mx,colors.raw) end; trace(p,'accepted_midi',mn,mx,colors.guided)
+  if showraw then trace(p,'raw_midi',mn,mx,colors.raw) end
+  trace(p,'preview_midi',mn,mx,colors.guided)
+  -- A solid marker strip distinguishes saved manual regions from normal guided pitch.
+  for i=a,b do
+    local f=F[i]
+    if f.preview_forced or f.preview_clear then
+      local prev,nextf=F[i-1],F[i+1]
+      local left=prev and (prev.project_sec+f.project_sec)/2 or f.project_sec
+      local right=nextf and (nextf.project_sec+f.project_sec)/2 or f.project_sec
+      if right>=start and left<=start+span then
+        local l,r=clamp(X(left),x0,x1),clamp(X(right),x0,x1)
+        rect(l,p.y,math.max(2,r-l),4,f.preview_clear and colors.raw or colors.guided)
+      end
+    end
+  end
   p=panels[3]; trace(p,'dbfs',-75,0,colors.raw); trace(p,'fast_dbfs',-75,0,colors.fast); trace(p,'macro_dbfs',-75,0,colors.macro); text(68,p.y+2,'0',colors.muted); text(55,p.y+p.h-17,'-75',colors.muted)
   p=panels[4]; line(x0,Y(p,0,-18,18),x1,Y(p,0,-18,18),colors.grid); trace(p,'micro_db',-18,18,colors.micro); trace(p,'transient_db',-18,18,colors.raw); text(65,p.y+2,'+18',colors.muted); text(65,p.y+p.h-16,'-18',colors.muted)
   p=panels[5]; trace(p,'render_cc1',0,127,colors.cc1); trace(p,'render_cc11',0,127,colors.cc11); trace(p,'render_cc7',0,127,colors.raw); if not F[a].render_cc1 and not F[a].render_cc11 and not F[a].render_cc7 then trace(p,'render_selected_cc',0,127,colors.white) end
-  p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'guided_confidence',0,1,colors.guided)
+  p=panels[6]; trace(p,'pitch_confidence',0,1,colors.raw); trace(p,'preview_confidence',0,1,colors.guided)
   end
   if anchor then
     local function px(i) return clamp(X(F[i].project_sec),x0,x1) end
@@ -162,11 +251,13 @@ local function draw()
       local n=N[f.note_index]
       if n then text(10,H-20,'Legato '..fmt(n.legato_score)..'   Staccato '..fmt(n.staccato_score)..'   Marcato '..fmt(n.marcato_score)..'   Slide '..fmt(n.portamento_score)..'   Reattack '..fmt(n.rearticulation_score)) end
     else
-    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Guided '..fmt(f.accepted_midi)..'   Centered '..fmt(f.centered_cents,'%.1f c'),colors.text)
+    text(10,H-59,'Time '..fmt(f.project_sec,'%.3fs')..'   Note '..fmt(f.note_index,'%d')..'   Raw '..fmt(f.raw_midi)..'   Accepted '..fmt(f.preview_midi)..(pending and '   Report-centered ' or '   Centered ')..fmt(f.centered_cents,'%.1f c'),colors.text)
     text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d')..'   CC7 '..fmt(f.render_cc7,'%d'),colors.text)
   end
   end
-  if not acousticView then
+  if not acousticView and key and (pending or status~='Manual pitch frames: 0') then
+    text(10,H-20,status,pending and colors.raw or colors.guided)
+  elseif not acousticView then
   local n=f and f.note_index and N[f.note_index]; if n and n.observed_decay_drop_db then text(10,H-20,'Decay drop '..fmt(n.observed_decay_drop_db,'%.1f')..' dB   Rate '..fmt(n.observed_decay_rate_db_per_sec,'%.1f')..' dB/s   Release candidate '..fmt(n.release_candidate_sec,'%.3fs')..'   Render end '..fmt(n.render_end_sec,'%.3fs'),colors.muted) else text(10,H-20,'Orange: raw | Green: guided / fast | Blue: macro / CC1 | Purple: micro / CC11 / changed note end',colors.muted) end
   end
   local left=(gfx.mouse_cap&1)==1; local right=(gfx.mouse_cap&2)==2
