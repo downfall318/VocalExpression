@@ -18,6 +18,7 @@ local function clamp(x,a,b) return math.max(a,math.min(b,x)) end
 local F,N,path,lo,hi,start,span,pmin,pmax,selected
 local key,anchor,selecting,project
 local reportRegions,reportForce,pending,status='',false,false,''
+local previewMin,previewMax
 local function parseRegions(value)
   local ranges={}
   for a,b in (value or ''):gmatch('([%d.]+),([%d.]+)') do
@@ -41,6 +42,7 @@ local function refreshPreview(value)
   end
   local accepted,added,removed=0,0,0
   pending=false
+  previewMin,previewMax=pmin,pmax
   for _,f in ipairs(F) do
     local active,was=false,false
     if type(f.relative_sec)=='number' then
@@ -55,13 +57,15 @@ local function refreshPreview(value)
     if f.preview_forced then
       f.preview_midi=f.raw_midi
       f.preview_confidence=f.pitch_confidence
+      previewMin=math.min(previewMin,f.preview_midi-1)
+      previewMax=math.max(previewMax,f.preview_midi+1)
       accepted=accepted+1
       if not was and not reportForce then added=added+1 end
     end
     if f.preview_clear then removed=removed+1 end
   end
   pending=added>0 or removed>0
-  status=string.format('Accepted region frames: %d',accepted)
+  status=string.format('Manual pitch frames: %d',accepted)
   if added>0 then status=status..string.format(' | New: %d',added) end
   if removed>0 then status=status..string.format(' | Clear pending: %d',removed) end
   if pending then status=status..' | Reanalyze before Compose' end
@@ -205,10 +209,12 @@ local function draw()
   p=panels[2]; local mn,mx=pmin,pmax
   if autofit then local l,h=127,0; for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then l=math.min(l,n.midi_pitch); h=math.max(h,n.midi_pitch) end end; if h>=l then mn,mx=l-2,h+2 end end
   -- Keep manually accepted notes visible even outside the MIDI-derived pitch bounds.
-  for i=(autofit and a or 1),(autofit and b or #F) do
-    local f=F[i]
-    if f.preview_forced then mn=math.min(mn,f.preview_midi-1); mx=math.max(mx,f.preview_midi+1) end
-  end
+  if autofit then
+    for i=a,b do
+      local f=F[i]
+      if f.preview_forced then mn=math.min(mn,f.preview_midi-1); mx=math.max(mx,f.preview_midi+1) end
+    end
+  else mn,mx=previewMin,previewMax end
   local names={'C','C#','D','D#','E','F','F#','G','G#','A','A#','B'}
   for k=math.ceil(mn),math.floor(mx) do if mx-mn<19 or k%12==0 then local yy=Y(p,k,mn,mx); line(x0,yy,x1,yy,colors.grid,.7); text(70,yy-7,names[k%12+1]..(math.floor(k/12)-1),colors.muted) end end
   for _,n in ipairs(N) do if n.end_sec>=start and n.start_sec<=start+span then local l,r=clamp(X(n.start_sec),x0,x1),clamp(X(n.end_sec),x0,x1); local yy=Y(p,n.midi_pitch,mn,mx); if n.midi_pitch>=mn and n.midi_pitch<=mx then rect(l,yy-3,math.max(1,r-l),6,{.49,.57,.66},.8); if n.render_end_sec and math.abs(n.render_end_sec-n.end_sec)>.001 then local rr=clamp(X(n.render_end_sec),x0,x1); line(rr,yy-7,rr,yy+7,colors.micro); line(math.min(r,rr),yy+5,math.max(r,rr),yy+5,colors.micro) end end end end
@@ -249,7 +255,7 @@ local function draw()
     text(10,H-40,'RMS '..fmt(f.dbfs,'%.1f')..' dB   Macro '..fmt(f.macro_dbfs,'%.1f')..'   Micro '..fmt(f.micro_db,'%.1f')..' dB   CC1 '..fmt(f.render_cc1,'%d')..'   CC11 '..fmt(f.render_cc11,'%d')..'   CC7 '..fmt(f.render_cc7,'%d'),colors.text)
   end
   end
-  if not acousticView and key and (pending or status~='Accepted region frames: 0') then
+  if not acousticView and key and (pending or status~='Manual pitch frames: 0') then
     text(10,H-20,status,pending and colors.raw or colors.guided)
   elseif not acousticView then
   local n=f and f.note_index and N[f.note_index]; if n and n.observed_decay_drop_db then text(10,H-20,'Decay drop '..fmt(n.observed_decay_drop_db,'%.1f')..' dB   Rate '..fmt(n.observed_decay_rate_db_per_sec,'%.1f')..' dB/s   Release candidate '..fmt(n.release_candidate_sec,'%.3fs')..'   Render end '..fmt(n.render_end_sec,'%.3fs'),colors.muted) else text(10,H-20,'Orange: raw | Green: guided / fast | Blue: macro / CC1 | Purple: micro / CC11 / changed note end',colors.muted) end
